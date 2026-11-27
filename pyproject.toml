@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "noc-rag-assistant"
+version = "0.1.0"
+description = "Question answering over Canada's National Occupational Classification, with measured retrieval and cited answers."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Jonathan Yesid Hernandez Bautista" }]
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["rag", "retrieval", "bm25", "llm", "noc", "canada", "open-data"]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-cov>=5.0", "ruff>=0.6"]
+
+[project.scripts]
+nocrag = "nocrag.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
