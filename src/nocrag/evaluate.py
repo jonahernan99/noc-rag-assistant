@@ -1,0 +1,89 @@
+"""Score a retriever on benchmark cases.
+
+A retriever takes a query and ``k`` and returns up to ``k`` NOC codes, best
+first. Each case's correct code is the occupation its postings were classified
+under. Reported per subset:
+
+- ``hit@1`` and ``hit@5``: share of cases whose code is ranked first, or in the
+  top five;
+- ``mrr@10``: mean reciprocal rank of the code within the top ten (0 if absent);
+- ``minor_group@1``: share whose first result is in the right NOC minor group
+  (first four digits), partial credit for a near miss such as a software
+  developer ranked as a software engineer.
+
+Subsets: all cases, tech occupations only, and cases whose title is not
+literally a NOC example title (the harder, more realistic part).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
+
+from nocrag.benchmark import TECH_CODES, Case
+from nocrag.bm25 import BM25Index, rank_occupations
+
+Retriever = Callable[[str, int], list[str]]
+TOP_K = 10
+
+
+@dataclass(frozen=True)
+class Scores:
+    cases: int
+    hit_at_1: float
+    hit_at_5: float
+    mrr_at_10: float
+    minor_group_at_1: float
+
+
+def score(cases: Sequence[Case], rankings: Sequence[Sequence[str]]) -> Scores:
+    """Scores for cases and their rankings (lists of codes, best first)."""
+    if len(cases) != len(rankings):
+        raise ValueError("Need one ranking per case")
+    if not cases:
+        return Scores(0, 0.0, 0.0, 0.0, 0.0)
+    hit1 = hit5 = minor = reciprocal = 0.0
+    for case, ranking in zip(cases, rankings, strict=True):
+        top = list(ranking[:TOP_K])
+        if top and top[0] == case.code:
+            hit1 += 1
+        if case.code in top[:5]:
+            hit5 += 1
+        if case.code in top:
+            reciprocal += 1 / (top.index(case.code) + 1)
+        if top and top[0][:4] == case.code[:4]:
+            minor += 1
+    n = len(cases)
+    return Scores(n, hit1 / n, hit5 / n, reciprocal / n, minor / n)
+
+
+SUBSETS: dict[str, Callable[[Case], bool]] = {
+    "all": lambda case: True,
+    "tech": lambda case: case.code in TECH_CODES,
+    "not_noc_example": lambda case: not case.in_noc_examples,
+}
+
+
+def evaluate(cases: Sequence[Case], retrieve: Retriever) -> dict[str, Scores]:
+    """Run ``retrieve`` on every case and score each subset."""
+    rankings = [retrieve(case.title, TOP_K) for case in cases]
+    results = {}
+    for name, keep in SUBSETS.items():
+        pairs = [
+            (case, ranking) for case, ranking in zip(cases, rankings, strict=True) if keep(case)
+        ]
+        results[name] = score([c for c, _ in pairs], [r for _, r in pairs])
+    return results
+
+
+def as_dict(results: dict[str, Scores]) -> dict[str, dict]:
+    return {name: asdict(scores) for name, scores in results.items()}
+
+
+def bm25_retriever(index: BM25Index) -> Retriever:
+    """Rank occupations by their best BM25 passage."""
+
+    def retrieve(query: str, k: int) -> list[str]:
+        return [hit.code for hit in rank_occupations(index.search(query, k=50 * k), k=k)]
+
+    return retrieve
