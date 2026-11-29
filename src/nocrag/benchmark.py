@@ -103,11 +103,11 @@ def build_cases(
 
     cases = []
     for title in sorted(by_title):
-        codes = by_title[title]
-        code, top = min(codes.items(), key=lambda item: (-item[1], item[0]))
+        title_codes = by_title[title]
+        code, top = min(title_codes.items(), key=lambda item: (-item[1], item[0]))
         if code not in occupations or (codes is not None and code not in codes):
             continue
-        total = sum(codes.values())
+        total = sum(title_codes.values())
         cases.append(Case(title, code, total, round(top / total, 4), title in examples))
     if sample is not None and sample < len(cases):
         cases = sorted(random.Random(seed).sample(cases, sample), key=lambda case: case.title)
