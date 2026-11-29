@@ -39,6 +39,17 @@ TECH_CODES = frozenset(
 
 CASE_FIELDS = ("title", "code", "postings", "agreement", "in_noc_examples")
 
+#: Accented letters, or French words that rarely appear in English job titles.
+FRENCH_HINTS = re.compile(
+    r"[àâçéèêëîïôûùüÿœ]|\b(ou|et|de|du|des|la|le|les|en|préposé|commis|ouvrier|conseiller|"
+    r"conseillère|technicien|technicienne|adjoint|adjointe|gérant|gérante|vendeur|vendeuse)\b"
+)
+
+
+def looks_french(title: str) -> bool:
+    """A rough language check for titles: Job Bank has many French-only postings."""
+    return bool(FRENCH_HINTS.search(title))
+
 
 def normalize_title(text: str) -> str:
     """Lowercase, unescape HTML entities (some are escaped twice) and collapse whitespace."""

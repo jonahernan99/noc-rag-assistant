@@ -88,3 +88,13 @@ def test_cases_round_trip_through_csv(tmp_path):
 
 def test_tech_codes_are_fifteen_unit_groups():
     assert len(TECH_CODES) == 15 and all(len(code) == 5 for code in TECH_CODES)
+
+
+def test_looks_french_flags_accents_and_french_words():
+    from nocrag.benchmark import looks_french
+
+    assert looks_french("analyste financière")
+    assert looks_french("commis aux comptes")
+    assert looks_french("ouvrier de maintenance")
+    assert not looks_french("senior data engineer")
+    assert not looks_french("lead developer, payments")  # "le" only as a whole word

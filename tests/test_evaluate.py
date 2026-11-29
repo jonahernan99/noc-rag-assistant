@@ -51,3 +51,10 @@ def test_bm25_retriever_returns_codes(noc_files):
     retrieve = bm25_retriever(BM25Index(build_chunks(load_noc(*noc_files).values())))
     assert retrieve("machine learning engineer", 2)[0] == "21211"
     assert len(retrieve("programmer", 1)) == 1
+
+
+def test_language_subsets_split_french_and_english_titles():
+    cases = [case("21211", "data engineer"), case("13110", "adjointe administrative")]
+    results = evaluate(cases, lambda query, k: ["21211"])
+    assert (results["english"].cases, results["english"].hit_at_1) == (1, 1.0)
+    assert (results["french"].cases, results["french"].hit_at_1) == (1, 0.0)

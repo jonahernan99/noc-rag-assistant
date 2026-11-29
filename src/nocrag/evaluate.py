@@ -11,8 +11,9 @@ under. Reported per subset:
   (first four digits), partial credit for a near miss such as a software
   developer ranked as a software engineer.
 
-Subsets: all cases, tech occupations only, and cases whose title is not
-literally a NOC example title (the harder, more realistic part).
+Subsets: all cases, tech occupations only, cases whose title is not literally
+a NOC example title (the harder, more realistic part), and titles that look
+French or English (``benchmark.looks_french``), since Job Bank mixes both.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 
-from nocrag.benchmark import TECH_CODES, Case
+from nocrag.benchmark import TECH_CODES, Case, looks_french
 from nocrag.bm25 import BM25Index, rank_occupations
 
 Retriever = Callable[[str, int], list[str]]
@@ -61,6 +62,8 @@ SUBSETS: dict[str, Callable[[Case], bool]] = {
     "all": lambda case: True,
     "tech": lambda case: case.code in TECH_CODES,
     "not_noc_example": lambda case: not case.in_noc_examples,
+    "french": lambda case: looks_french(case.title),
+    "english": lambda case: not looks_french(case.title),
 }
 
 
