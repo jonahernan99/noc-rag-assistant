@@ -1,4 +1,4 @@
-"""Command-line interface: ``nocrag download`` and ``nocrag search``."""
+"""Command-line interface: ``nocrag download``, ``search``, ``benchmark`` and ``evaluate``."""
 
 from __future__ import annotations
 
@@ -9,8 +9,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from nocrag import noc
+from nocrag.benchmark import TECH_CODES, build_cases, read_cases, read_jobbank, write_cases
 from nocrag.bm25 import BM25Index, rank_occupations
 from nocrag.chunks import build_chunks
+from nocrag.evaluate import as_dict, bm25_retriever, evaluate
 
 EXIT_OK = 0
 EXIT_ERROR = 2
@@ -39,6 +41,23 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the CSVs")
     search.add_argument("-k", type=_positive_int, default=5, help="Occupations to show")
     search.add_argument("--json", action="store_true", help="Print JSON instead of text")
+
+    bench = commands.add_parser(
+        "benchmark", help="Build a benchmark from employer titles in Job Bank postings"
+    )
+    bench.add_argument(
+        "--jobbank", type=Path, required=True, help="Folder of Job Bank monthly CSV files"
+    )
+    bench.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
+    bench.add_argument("--out", type=Path, required=True, help="Benchmark CSV to write")
+    bench.add_argument("--sample", type=_positive_int, default=2000, help="Titles to sample")
+    bench.add_argument("--seed", type=int, default=0, help="Sampling seed")
+    bench.add_argument("--tech", action="store_true", help="Only tech occupations")
+
+    score = commands.add_parser("evaluate", help="Score retrieval on a benchmark")
+    score.add_argument("--benchmark", type=Path, required=True, help="Benchmark CSV")
+    score.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
+    score.add_argument("--out", type=Path, help="Write the scores as JSON")
     return parser
 
 
@@ -87,9 +106,53 @@ def _run_search(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _run_benchmark(args: argparse.Namespace) -> int:
+    files = sorted(args.jobbank.glob("*.csv"))
+    if not files:
+        raise FileNotFoundError(f"No CSV files in {args.jobbank}")
+    occupations, _ = load_index(args.data)
+    counts = read_jobbank(files)
+    cases = build_cases(
+        counts,
+        occupations,
+        sample=args.sample,
+        seed=args.seed,
+        codes=TECH_CODES if args.tech else None,
+    )
+    write_cases(cases, args.out)
+    titles = len({title for title, _ in counts})
+    print(f"Read {sum(counts.values()):,} postings with {titles:,} distinct employer titles")
+    print(f"Wrote {len(cases):,} cases to {args.out}")
+    return EXIT_OK
+
+
+def _run_evaluate(args: argparse.Namespace) -> int:
+    cases = read_cases(args.benchmark)
+    if not cases:
+        raise ValueError(f"No cases in {args.benchmark}")
+    _, index = load_index(args.data)
+    results = evaluate(cases, bm25_retriever(index))
+    print(f"{'subset':<16} {'cases':>6} {'hit@1':>7} {'hit@5':>7} {'mrr@10':>7} {'minor@1':>8}")
+    for name, s in results.items():
+        print(
+            f"{name:<16} {s.cases:>6} {s.hit_at_1:>7.3f} {s.hit_at_5:>7.3f} "
+            f"{s.mrr_at_10:>7.3f} {s.minor_group_at_1:>8.3f}"
+        )
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        report = {"benchmark": args.benchmark.as_posix(), "retriever": "bm25", **as_dict(results)}
+        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    handlers = {"download": _run_download, "search": _run_search}
+    handlers = {
+        "download": _run_download,
+        "search": _run_search,
+        "benchmark": _run_benchmark,
+        "evaluate": _run_evaluate,
+    }
     try:
         return handlers[args.command](args)
     except (OSError, ValueError) as exc:

@@ -53,3 +53,62 @@ def test_k_must_be_positive(capsys):
     with pytest.raises(SystemExit):
         main(["search", "nurse", "-k", "0"])
     assert "must be at least 1" in capsys.readouterr().err
+
+
+def test_benchmark_then_evaluate(data_dir, tmp_path, capsys):
+    from test_benchmark import write_month
+
+    jobbank = tmp_path / "jobbank"
+    jobbank.mkdir()
+    write_month(
+        jobbank / "2026-10.csv",
+        [
+            ["data scientist", "Senior Machine Learning Engineer", "21211", "Ontario"],
+            ["data scientist", "Senior Machine Learning Engineer", "21211", "Quebec"],
+            ["web programmer", "Application Programmer", "21232", "Ontario"],
+            ["kitchen helper", "Kitchen Helper", "65201", "Ontario"],
+        ],
+    )
+    bench = tmp_path / "bench.csv"
+    args = ["benchmark", "--jobbank", str(jobbank), "--data", str(data_dir), "--out", str(bench)]
+    assert main(args) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "Read 4 postings with 3 distinct employer titles" in out
+    assert "Wrote 3 cases" in out
+
+    tech = tmp_path / "tech.csv"
+    assert main([*args[:-1], str(tech), "--tech"]) == EXIT_OK
+    assert "Wrote 2 cases" in capsys.readouterr().out
+
+    report = tmp_path / "scores.json"
+    code = main(
+        ["evaluate", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
+    )
+    assert code == EXIT_OK
+    table = capsys.readouterr().out
+    assert table.splitlines()[0].split() == [
+        "subset",
+        "cases",
+        "hit@1",
+        "hit@5",
+        "mrr@10",
+        "minor@1",
+    ]
+    assert table.splitlines()[1].split()[:3] == ["all", "3", "1.000"]
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert saved["retriever"] == "bm25" and saved["tech"]["cases"] == 2
+
+
+def test_benchmark_without_files_is_an_error(data_dir, tmp_path, capsys):
+    empty = tmp_path / "no-files"
+    empty.mkdir()
+    args = ["benchmark", "--jobbank", str(empty), "--data", str(data_dir), "--out", "x.csv"]
+    assert main(args) == EXIT_ERROR
+    assert "No CSV files" in capsys.readouterr().err
+
+
+def test_evaluate_with_an_empty_benchmark_is_an_error(data_dir, tmp_path, capsys):
+    empty = tmp_path / "empty.csv"
+    empty.write_text("title,code,postings,agreement,in_noc_examples", encoding="utf-8")
+    assert main(["evaluate", "--benchmark", str(empty), "--data", str(data_dir)]) == EXIT_ERROR
+    assert "No cases" in capsys.readouterr().err
