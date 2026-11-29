@@ -1,0 +1,52 @@
+# Job Bank title benchmarks
+
+Each file is a set of retrieval queries with known answers, built with
+`nocrag benchmark` from the 12 Job Bank monthly files of November 2025 to
+October 2026 (222,348 postings with an employer title, 86,472 distinct titles).
+
+| File | Cases | Sampled from |
+| --- | ---: | --- |
+| `jobbank_titles.csv` | 2,000 | all distinct employer titles (seed 0) |
+| `jobbank_tech_titles.csv` | 500 | titles whose majority code is one of the 15 tech unit groups (seed 0) |
+
+```bash
+nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_titles.csv --sample 2000
+nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_tech_titles.csv --sample 500 --tech
+```
+
+## Columns
+
+| Column | Meaning |
+| --- | --- |
+| `title` | The employer's title (`Original Job Title`), lowercased, HTML entities unescaped |
+| `code` | The NOC 2021 unit group most of the title's postings were classified under |
+| `postings` | Postings with this title (one row per posting and location) |
+| `agreement` | Share of those postings classified under `code` |
+| `in_noc_examples` | 1 if the title is literally one of the NOC's example titles |
+
+## Why employer titles
+
+Job Bank gives every posting two titles. `Job Title` is a standard title from
+the NOC index: 74% of them are NOC example titles, so retrieving their
+occupation is a lookup, not a test. `Original Job Title` is what the employer
+wrote ("General Operator - Valley Farms", "Administrative Assistant - Head of
+Integrated Risk Management"); only 1% of those (20 of the 2,000 cases) are NOC
+example titles.
+
+## Known limits
+
+- **Label noise.** The code comes from how each posting was classified, and
+  postings with the same title do not always agree: among titles with at least
+  two postings, 94% of postings share the majority code on average (92% in the
+  tech set). Some labels look wrong ("life enrichment worker" under logging and
+  forestry labourers), so no retriever can reach 100%.
+- **Two languages.** About 30% of the titles in the general set look French
+  (`nocrag.benchmark.looks_french`, a rough heuristic), while the indexed NOC
+  text is English. Scores are reported for both groups.
+- **Uniform over titles.** Each distinct title counts once, however many
+  postings use it, so rare and messy titles weigh as much as common ones.
+
+Contains information licensed under the
+[Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada).
+Source: [Job Postings Advertised on Canada's National Job Bank Website](https://open.canada.ca/data/en/dataset/ea639e28-c0fc-48bf-b5dd-b8899bd43072),
+Employment and Social Development Canada.
