@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from nocrag.chunks import Chunk
 
-STOPWORDS = frozenset(
+ENGLISH_STOPWORDS = frozenset(
     [
         "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for", "from", "has",
         "have", "how", "i", "in", "is", "it", "its", "may", "of", "on", "or", "such", "that",
@@ -24,6 +25,25 @@ STOPWORDS = frozenset(
         "with", "work", "works",
     ]
 )  # fmt: skip
+
+#: Accent-free, as tokens are compared after accents are removed. The single
+#: letters are elisions such as d' and l'.
+FRENCH_STOPWORDS = frozenset(
+    [
+        "au", "aux", "avec", "ce", "ces", "dans", "de", "des", "du", "elle", "en", "est", "et",
+        "il", "la", "le", "les", "leur", "leurs", "lui", "mais", "ne", "nos", "notre", "nous",
+        "ou", "par", "pas", "pour", "qu", "que", "qui", "sa", "se", "ses", "son", "sont", "sur",
+        "un", "une", "vos", "votre", "vous", "c", "d", "j", "l", "m", "n", "s", "t",
+    ]
+)  # fmt: skip
+
+STOPWORDS = ENGLISH_STOPWORDS | FRENCH_STOPWORDS
+
+
+def fold(text: str) -> str:
+    """Lowercase and remove accents, so "financière" and "financiere" match."""
+    decomposed = unicodedata.normalize("NFKD", text.lower().replace("œ", "oe").replace("æ", "ae"))
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
 def stem(token: str) -> str:
@@ -36,8 +56,8 @@ def stem(token: str) -> str:
 
 
 def tokenize(text: str) -> list[str]:
-    """Lowercase alphanumeric terms without stopwords, lightly stemmed."""
-    return [stem(t) for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in STOPWORDS]
+    """Accent-free alphanumeric terms without English or French stopwords, lightly stemmed."""
+    return [stem(t) for t in re.findall(r"[a-z0-9]+", fold(text)) if t not in STOPWORDS]
 
 
 @dataclass(frozen=True)

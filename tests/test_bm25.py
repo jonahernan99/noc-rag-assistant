@@ -71,3 +71,19 @@ def test_rank_occupations_keeps_each_occupation_once_with_its_best_passage():
 def test_empty_index_is_an_error():
     with pytest.raises(ValueError, match="empty"):
         BM25Index([])
+
+
+def test_tokenize_removes_accents_and_french_stopwords():
+    assert tokenize("Analyste financière à Montréal") == ["analyste", "financiere", "montreal"]
+    assert tokenize("Programmeur/programmeuse d'applications") == [
+        "programmeur",
+        "programmeuse",
+        "application",
+    ]
+    assert tokenize("Mettre en œuvre des outils") == ["mettre", "oeuvre", "outil"]
+
+
+def test_accented_and_plain_spellings_find_the_same_passage():
+    index = BM25Index([chunk("1", "ingénieur en données"), chunk("2", "cuisinier")])
+    assert index.search("ingenieur donnees")[0].chunk.code == "1"
+    assert index.search("Ingénieur")[0].chunk.code == "1"
