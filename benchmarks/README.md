@@ -41,8 +41,8 @@ example titles in English or French.
   tech set). Some labels look wrong ("life enrichment worker" under logging and
   forestry labourers), so no retriever can reach 100%.
 - **Two languages.** About 30% of the titles in the general set look French
-  (`nocrag.benchmark.looks_french`, a rough heuristic), while the indexed NOC
-  text is English. Scores are reported for both groups.
+  (`nocrag.benchmark.looks_french`, a rough heuristic). Scores are reported for
+  both groups, so the effect of indexing the French NOC can be measured.
 - **Uniform over titles.** Each distinct title counts once, however many
   postings use it, so rare and messy titles weigh as much as common ones.
 
