@@ -55,7 +55,7 @@ def test_noc_queries_find_the_right_occupation(noc_files):
     top = rank_occupations(index.search("machine learning engineer"), k=1)[0]
     assert (top.code, top.best.section) == ("21211", "overview")
     assert rank_occupations(index.search("kitchen helper"))[0].code == "65201"
-    assert rank_occupations(index.search("test software code"))[0].best.id == "21232:duties"
+    assert rank_occupations(index.search("test software code"))[0].best.id == "21232:duties:en"
 
 
 def test_rank_occupations_keeps_each_occupation_once_with_its_best_passage():
