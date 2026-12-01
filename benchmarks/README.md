@@ -22,7 +22,7 @@ nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_tech_titles.
 | `code` | The NOC 2021 unit group most of the title's postings were classified under |
 | `postings` | Postings with this title (one row per posting and location) |
 | `agreement` | Share of those postings classified under `code` |
-| `in_noc_examples` | 1 if the title is literally one of the NOC's example titles |
+| `in_noc_examples` | 1 if the title is literally one of the NOC's example titles, in English or French |
 
 ## Why employer titles
 
@@ -30,8 +30,8 @@ Job Bank gives every posting two titles. `Job Title` is a standard title from
 the NOC index: 74% of them are NOC example titles, so retrieving their
 occupation is a lookup, not a test. `Original Job Title` is what the employer
 wrote ("General Operator - Valley Farms", "Administrative Assistant - Head of
-Integrated Risk Management"); only 1% of those (20 of the 2,000 cases) are NOC
-example titles.
+Integrated Risk Management"); only 1% of those (23 of the 2,000 cases) are NOC
+example titles in English or French.
 
 ## Known limits
 

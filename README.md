@@ -8,9 +8,9 @@
 official National Occupational Classification (NOC) 2021.**
 
 > **Status: work in progress.** Retrieval is measured on 2,500 real employer job
-> titles from Job Bank. The BM25 baseline ranks the right occupation first for
-> 38% of English titles but only 4% of French ones, since the indexed NOC text
-> is English. Next: a bilingual index, semantic retrieval, then cited answers.
+> titles from Job Bank. Indexing the NOC in both official languages raised
+> hit@1 from 0.279 to 0.419, and from 0.038 to 0.469 on French titles. Next:
+> semantic retrieval, then cited answers.
 
 The NOC describes all 516 occupation groups used in Canada's labour statistics,
 immigration programs and job postings: what each occupation does, what it
@@ -23,40 +23,53 @@ passages it is given.
 
 ```bash
 pip install -e .
-nocrag download          # the two NOC 2021 CSV files from Statistics Canada (about 5 MB)
+nocrag download          # the NOC 2021 CSV files in English and French (about 14 MB)
 nocrag search "what does a data engineer do" -k 3
+nocrag search "analyste financière" -k 2
 ```
 
 ```text
-1. 21211 Data scientists (TEER 1, score 11.50)
-   [overview] Data scientists. Data scientists use advanced analytics technologies, including machine learning and predictive modelling, to support the identification of...
-2. 21311 Computer engineers (except software engineers and designers) (TEER 1, score 10.44)
-   [overview] Computer engineers (except software engineers and designers). Computer engineers (except software engineers and designers) research, plan, design, develop,...
-3. 21331 Geological engineers (TEER 1, score 9.92)
-   [overview] Geological engineers. Geological engineers conduct geological and geotechnical studies to assess suitability of locations for civil engineering, mining and...
+1. 21211 Data scientists (TEER 1, score 14.52)
+   [overview, en] Data scientists. Data scientists use advanced analytics technologies, including machine learning and predictive modelling, to support the identification of...
+2. 21311 Computer engineers (except software engineers and designers) (TEER 1, score 13.29)
+   [overview, en] Computer engineers (except software engineers and designers). Computer engineers (except software engineers and designers) research, plan, design, develop,...
+3. 21331 Geological engineers (TEER 1, score 12.58)
+   [overview, en] Geological engineers. Geological engineers conduct geological and geotechnical studies to assess suitability of locations for civil engineering, mining and...
+
+1. 11101 Analystes financiers/analystes financières et analystes en placements (TEER 1, score 18.18)
+   [overview, fr] Analystes financiers/analystes financières et analystes en placements. Les analystes financiers et les analystes en placements rassemblent et analysent de...
+2. 11102 Conseillers financiers/conseillères financières (TEER 1, score 13.42)
+   [overview, fr] Conseillers financiers/conseillères financières. Les conseillers financiers fournissent des recommandations sur certaines décisions financières personnelles...
 ```
 
 "Data engineer" is one of the official example titles of unit group 21211,
-which is why it ranks first. `--json` prints the full cited passages.
+which is why it ranks first. A French query is answered from the French text
+of the same unit groups. `--json` prints the full cited passages, and
+`--languages en` limits the index to English.
 
 ## How it works
 
 1. **Read the classification** (`nocrag.noc`). Statistics Canada publishes the
-   NOC as two CSV files: the class structure and the *elements* that describe
-   each unit group (main duties, employment requirements, 27,935 example job
-   titles, inclusions and exclusions). They are joined into one record per
-   unit group, with its TEER category (the training, education, experience and
+   NOC as two CSV files, in English and in French: the class structure and the
+   *elements* that describe each unit group (main duties, employment
+   requirements, 27,935 English and 29,767 French example job titles,
+   inclusions and exclusions). A schema per language maps the different column
+   names and labels, and the files are joined into one record per unit group,
+   with its TEER category (the training, education, experience and
    responsibilities level encoded in the code's second digit).
 2. **Split into citable passages** (`nocrag.chunks`). Each occupation gives an
    *overview* (title, definition, example titles), its *duties* and its
-   *requirements*, so an answer can say which part of the NOC it relies on.
+   *requirements*, in each language, so an answer can say which part of the
+   NOC it relies on.
    Exclusions are kept out of the searchable text: they name the occupations a
    unit group does *not* cover, and indexing them would make it match exactly
    those queries.
 3. **Retrieve** (`nocrag.bm25`). An Okapi BM25 index, written from scratch and
-   tested against the formula, scores the 1,548 passages; each occupation is
-   then ranked by its best passage. BM25 is the baseline that semantic and
-   hybrid retrieval will have to beat.
+   tested against the formula, scores the 3,096 passages; each occupation is
+   then ranked by its best passage, in whichever language matched. Tokens are
+   lowercased with accents removed, so "financière" and "financiere" match, and
+   English and French stopwords are dropped. BM25 is the baseline that
+   semantic and hybrid retrieval will have to beat.
 
 ## Measuring retrieval on real job titles
 
@@ -68,32 +81,41 @@ first ([details and limits](benchmarks/README.md)).
 
 ```bash
 nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_titles.csv --sample 2000
-nocrag evaluate --benchmark benchmarks/jobbank_titles.csv --out results/bm25_jobbank_titles.json
+nocrag evaluate --benchmark benchmarks/jobbank_titles.csv --languages en --out results/bm25_en_jobbank_titles.json
+nocrag evaluate --benchmark benchmarks/jobbank_titles.csv --out results/bm25_en_fr_jobbank_titles.json
 ```
 
-**BM25 baseline** ([general](results/bm25_jobbank_titles.json),
-[tech](results/bm25_jobbank_tech_titles.json)):
+**BM25, English-only vs. bilingual index** (hit@1, with hit@5 in brackets;
+results: [English](results/bm25_en_jobbank_titles.json) and
+[bilingual](results/bm25_en_fr_jobbank_titles.json) for the general set,
+[English](results/bm25_en_jobbank_tech_titles.json) and
+[bilingual](results/bm25_en_fr_jobbank_tech_titles.json) for tech titles):
 
-| Benchmark (cases) | hit@1 | hit@5 | MRR@10 | right minor group @1 |
-| --- | ---: | ---: | ---: | ---: |
-| All titles (2,000) | 0.279 | 0.449 | 0.352 | 0.316 |
-| English-looking titles (1,399) | 0.382 | 0.601 | 0.476 | 0.430 |
-| French-looking titles (601) | 0.038 | 0.095 | 0.065 | 0.050 |
-| Tech titles (500) | 0.218 | 0.444 | 0.320 | 0.356 |
+| Benchmark (cases) | First baseline | English index | **English + French index** |
+| --- | ---: | ---: | ---: |
+| All titles (2,000) | 0.279 (0.449) | 0.291 (0.466) | **0.419 (0.650)** |
+| French-looking titles (601) | 0.038 (0.095) | 0.078 (0.143) | **0.469 (0.704)** |
+| English-looking titles (1,399) | 0.382 (0.601) | 0.383 (0.604) | **0.397 (0.627)** |
+| Tech titles (500) | 0.218 (0.444) | 0.216 (0.446) | **0.252 (0.494)** |
+
+The first baseline is the English index before accent folding; MRR@10 and
+minor-group accuracy are in the JSON files.
 
 What the numbers say:
 
-- **Language is the first problem.** Job Bank mixes English and French, and
-  30% of the sampled titles look French ("analyste financier analyste
-  financière", "représentant(e) commercial"). An English-only index almost
-  never finds them. Statistics Canada publishes the NOC in French too, with the
-  same codes, so a bilingual index is the next step.
+- **Language was the first problem, and the French NOC solves most of it.**
+  Job Bank mixes English and French, and 30% of the sampled titles look French
+  ("analyste financier analyste financière", "représentant(e) commercial").
+  Folding accents alone helps a little, since some French titles share words
+  with the English text. Indexing the French NOC, which has the same codes,
+  takes French titles from 0.038 to 0.469 hit@1. English titles do not suffer
+  from the extra passages; they gain slightly, as some mix in French words.
 - **English titles are better but far from solved.** Employer titles carry
   noise the NOC never uses: locations ("administrative assistant - moncton,
   nb"), schedules ("full time kitchen staff"), internal levels ("concession
   worker 1"). Keyword matching cannot tell that "kitchen staff" are kitchen
   helpers.
-- **Tech titles are harder than average for BM25** (hit@1 0.218), because
+- **Tech titles are harder than average for BM25** (hit@1 0.252), because
   neighbouring tech occupations share most of their vocabulary; the right
   minor group is found more often than the exact unit group.
 - **The labels set a ceiling.** Postings with the same title share the
@@ -107,7 +129,7 @@ What the numbers say:
 - [x] BM25 retrieval and a search command
 - [x] Retrieval benchmark from real job postings: employer titles with the NOC
       code their postings were classified under (hit@1, hit@5, MRR@10)
-- [ ] Bilingual index with the French NOC
+- [x] Bilingual index with the French NOC
 - [ ] Semantic retrieval with sentence embeddings, and a hybrid of both
 - [ ] Answers generated from retrieved passages, with citations and a
       faithfulness check
