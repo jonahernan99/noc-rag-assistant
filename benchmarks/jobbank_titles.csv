@@ -403,7 +403,7 @@ commis de fruits et légumes,65102,3,1.0,0
 commis grillade,14103,1,1.0,0
 commis service à la clientèle #101,64409,1,1.0,0
 commis viande,64100,4,1.0,0
-commis à l'expédition et à la réception,14400,1,1.0,0
+commis à l'expédition et à la réception,14400,1,1.0,1
 commis à l?expédition et à la réception shipping & receiving clerk,14400,2,1.0,0
 commis à l?écocentre - quincaillerie,64100,1,1.0,0
 commis à la paie et aux ressources humaines,13102,2,1.0,0
@@ -1158,7 +1158,7 @@ manoeuvre aux soins du bétail (ferme renaud et hélène giguère et fils inc.),
 manoeuvre aux soins du bétail (ferme riter inc.),85100,2,1.0,0
 manoeuvre aux soins du bétail (les entreprises bertrand et louise brodeur inc.),85100,1,1.0,0
 manoeuvre aux soins du bétail (les élevages fortierville inc),85100,1,1.0,0
-manoeuvre d'entreposage,75101,2,1.0,0
+manoeuvre d'entreposage,75101,2,1.0,1
 manoeuvre en production avicole - coco choinière inc,85100,2,1.0,0
 manoeuvre en production de pomme de terre - ferme production des chutes inc,85101,2,1.0,0
 manoeuvre en production laitière - ferme marcel blais et famille inc.,85100,2,1.0,0
@@ -1184,7 +1184,7 @@ manoeuvre à la production laitière - ferme dorésimo inc. ste-cécile-de-lévr
 manoeuvre à la production laitière - ferme éloise,85100,4,1.0,0
 manoeuvre à la récolte (maraîchers st-pierre inc.),85101,2,1.0,0
 manoeuvre à la récolte (érablière lmk inc. ),85101,1,1.0,0
-manoeuvre à la transformation des aliments,95106,6,1.0,0
+manoeuvre à la transformation des aliments,95106,6,1.0,1
 manufacturing support,95109,1,1.0,0
 manutentionnaire au dépôt pour la friperie - emploi d'été,75101,1,1.0,0
 manutentionnaire aux pneus,75101,2,1.0,0
