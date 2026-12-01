@@ -147,3 +147,84 @@ def noc_files(tmp_path):
         tmp_path / "elements.csv", ELEMENTS_HEADER, [["5", *row] for row in ELEMENTS_ROWS]
     )
     return structure, elements
+
+
+FR_STRUCTURE_HEADER = [
+    "Niveau",
+    "Structure hiérarchique",
+    "Code dela CNP 2021 v1.0",
+    "Titres de classes",
+    "Définitions de la classe",
+]
+FR_ELEMENTS_HEADER = [
+    "Niveau",
+    "Code de la CNP v1.0",
+    "Titres de classes",
+    "Nom du type d’élément Français",
+    "Description d’élément Français",
+]
+FR_STRUCTURE_ROWS = [
+    ["1", "Grande catégorie", "2", "Sciences naturelles et appliquées et domaines apparentés", ""],
+    [
+        "5",
+        "Groupe de base",
+        "21211",
+        "Scientifiques de données",
+        "Les scientifiques de données utilisent des technologies d'analyse avancées.",
+    ],
+    [
+        "5",
+        "Groupe de base",
+        "21232",
+        "Programmeurs/programmeuses et développeurs/développeuses en logiciel",
+        "Les programmeurs et développeurs en logiciel conçoivent et testent des programmes.",
+    ],
+]
+FR_ELEMENTS_ROWS = [
+    ["21211", "Scientifiques de données", "Tous les exemples", "scientifique de données "],
+    [
+        "21211",
+        "Scientifiques de données",
+        "Tous les exemples",
+        "ingénieur/ingénieure en apprentissage automatique ",
+    ],
+    [
+        "21211",
+        "Scientifiques de données",
+        "Fonctions principales",
+        "Ce groupe exerce une partie ou l'ensemble des fonctions suivantes : ",
+    ],
+    [
+        "21211",
+        "Scientifiques de données",
+        "Fonctions principales",
+        "préparer et extraire des données en utilisant un langage de programmation; ",
+    ],
+    [
+        "21211",
+        "Scientifiques de données",
+        "Exclusion(s)",
+        "Ingénieurs/ingénieures en logiciel  (Voir 21231 Ingénieurs/ingénieures en logiciel)",
+    ],
+    [
+        "21211",
+        "Scientifiques de données",
+        "Conditions d'accès à la profession",
+        "Une maîtrise en science des données est habituellement exigée. ",
+    ],
+    [
+        "21232",
+        "Programmeurs/programmeuses et développeurs/développeuses en logiciel",
+        "Tous les exemples",
+        "programmeur/programmeuse d'applications ",
+    ],
+]
+
+
+@pytest.fixture
+def fr_noc_files(tmp_path):
+    structure = write_csv(tmp_path / "fr_structure.csv", FR_STRUCTURE_HEADER, FR_STRUCTURE_ROWS)
+    elements = write_csv(
+        tmp_path / "fr_elements.csv", FR_ELEMENTS_HEADER, [["5", *row] for row in FR_ELEMENTS_ROWS]
+    )
+    return structure, elements

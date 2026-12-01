@@ -87,3 +87,65 @@ def test_download_fetches_both_files_once(tmp_path, monkeypatch):
     assert len(requested) == 2
     noc.download(tmp_path / "data", overwrite=True)
     assert len(requested) == 4
+
+
+def test_french_files_use_the_french_schema(fr_noc_files):
+    from nocrag.noc import FRENCH
+
+    occupations = load_noc(*fr_noc_files, FRENCH)
+    assert list(occupations) == ["21211", "21232"]
+    scientists = occupations["21211"]
+    assert (scientists.title, scientists.language, scientists.teer) == (
+        "Scientifiques de données",
+        "fr",
+        1,
+    )
+    assert scientists.broad_category.startswith("Sciences naturelles")
+    # The introduction is dropped and the trailing semicolon removed.
+    assert scientists.duties == (
+        "préparer et extraire des données en utilisant un langage de programmation",
+    )
+    assert scientists.examples[1] == "ingénieur/ingénieure en apprentissage automatique"
+    assert scientists.related_codes == ("21231",)
+    assert scientists.requirements == (
+        "Une maîtrise en science des données est habituellement exigée.",
+    )
+
+
+def test_load_language_reads_the_downloaded_files(tmp_path, noc_files, fr_noc_files):
+    import shutil
+
+    from nocrag.noc import ENGLISH, FRENCH, load_language
+
+    for schema, (structure, elements) in ((ENGLISH, noc_files), (FRENCH, fr_noc_files)):
+        shutil.copy(structure, tmp_path / schema.structure_file)
+        shutil.copy(elements, tmp_path / schema.elements_file)
+    assert load_language(tmp_path, "fr")["21211"].language == "fr"
+    assert load_language(tmp_path, "en")["21211"].language == "en"
+    with pytest.raises(FileNotFoundError, match=r"\(fr\)"):
+        load_language(tmp_path / "missing", "fr")
+
+
+def test_download_uses_the_language_base_url(tmp_path, monkeypatch):
+    from nocrag.noc import FRENCH
+
+    requested = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"x"
+
+    monkeypatch.setattr(
+        noc.urllib.request,
+        "urlopen",
+        lambda request, timeout: requested.append(request.full_url) or Response(),
+    )
+    noc.download(tmp_path, schema=FRENCH)
+    assert all(url.startswith("https://www.statcan.gc.ca/fr/") for url in requested)
+    assert len(requested) == 2
