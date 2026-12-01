@@ -98,3 +98,13 @@ def test_looks_french_flags_accents_and_french_words():
     assert looks_french("ouvrier de maintenance")
     assert not looks_french("senior data engineer")
     assert not looks_french("lead developer, payments")  # "le" only as a whole word
+
+
+def test_easy_cases_can_use_examples_from_both_languages(noc_files):
+    occupations = load_noc(*noc_files)
+    counts = {("scientifique de données", "21211"): 1}
+    (default,) = build_cases(counts, occupations, sample=None)
+    (bilingual,) = build_cases(
+        counts, occupations, sample=None, examples=["Scientifique de données "]
+    )
+    assert (default.in_noc_examples, bilingual.in_noc_examples) == (False, True)

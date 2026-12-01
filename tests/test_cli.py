@@ -1,5 +1,6 @@
 import json
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -8,12 +9,12 @@ from nocrag.cli import EXIT_ERROR, EXIT_OK, main
 
 
 @pytest.fixture
-def data_dir(tmp_path, noc_files):
+def data_dir(tmp_path, noc_files, fr_noc_files):
     data = tmp_path / "data"
     data.mkdir()
-    structure, elements = noc_files
-    shutil.copy(structure, data / noc.STRUCTURE_FILE)
-    shutil.copy(elements, data / noc.ELEMENTS_FILE)
+    for schema, (structure, elements) in ((noc.ENGLISH, noc_files), (noc.FRENCH, fr_noc_files)):
+        shutil.copy(structure, data / schema.structure_file)
+        shutil.copy(elements, data / schema.elements_file)
     return data
 
 
@@ -21,7 +22,7 @@ def test_search_prints_ranked_occupations_with_the_cited_passage(data_dir, capsy
     assert main(["search", "machine learning engineer", "--data", str(data_dir)]) == EXIT_OK
     out = capsys.readouterr().out
     assert out.splitlines()[0].startswith("1. 21211 Data scientists (TEER 1, score ")
-    assert "[overview] Data scientists. Data scientists use advanced analytics" in out
+    assert "[overview, en] Data scientists. Data scientists use advanced analytics" in out
 
 
 def test_search_json_output(data_dir, capsys):
@@ -42,11 +43,32 @@ def test_search_without_data_is_an_error(tmp_path, capsys):
     assert "run `nocrag download` first" in capsys.readouterr().err
 
 
-def test_download_prints_the_files(tmp_path, monkeypatch, capsys):
-    paths = (tmp_path / "a.csv", tmp_path / "b.csv")
-    monkeypatch.setattr(noc, "download", lambda data, overwrite: paths)
+def test_download_fetches_each_language(tmp_path, monkeypatch, capsys):
+    def fake_download(data, overwrite, schema):
+        return (tmp_path / f"{schema.language}-a.csv", tmp_path / f"{schema.language}-b.csv")
+
+    monkeypatch.setattr(noc, "download", fake_download)
     assert main(["download", "--data", str(tmp_path)]) == EXIT_OK
-    assert capsys.readouterr().out.split() == [str(p) for p in paths]
+    printed = [Path(line).name for line in capsys.readouterr().out.split()]
+    assert printed == ["en-a.csv", "en-b.csv", "fr-a.csv", "fr-b.csv"]
+    assert main(["download", "--data", str(tmp_path), "--languages", "fr"]) == EXIT_OK
+    assert len(capsys.readouterr().out.split()) == 2
+
+
+def test_french_queries_find_french_passages(data_dir, capsys):
+    code = main(["search", "ingénieure en apprentissage automatique", "--data", str(data_dir)])
+    assert code == EXIT_OK
+    out = capsys.readouterr().out
+    assert out.splitlines()[0].startswith("1. 21211 Scientifiques de données")
+    assert "[overview, fr]" in out
+
+
+def test_english_only_index_needs_only_the_english_files(data_dir, capsys):
+    for name in (noc.FRENCH.structure_file, noc.FRENCH.elements_file):
+        (data_dir / name).unlink()
+    assert main(["search", "nurse", "--data", str(data_dir)]) == EXIT_ERROR
+    assert "(fr) not found" in capsys.readouterr().err
+    assert main(["search", "programmer", "--data", str(data_dir), "--languages", "en"]) == EXIT_OK
 
 
 def test_k_must_be_positive(capsys):
@@ -97,6 +119,11 @@ def test_benchmark_then_evaluate(data_dir, tmp_path, capsys):
     assert table.splitlines()[1].split()[:3] == ["all", "3", "1.000"]
     saved = json.loads(report.read_text(encoding="utf-8"))
     assert saved["retriever"] == "bm25" and saved["tech"]["cases"] == 2
+    assert saved["languages"] == ["en", "fr"]
+
+    args = ["evaluate", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
+    assert main([*args, "--languages", "en"]) == EXIT_OK
+    assert json.loads(report.read_text(encoding="utf-8"))["languages"] == ["en"]
 
 
 def test_benchmark_without_files_is_an_error(data_dir, tmp_path, capsys):

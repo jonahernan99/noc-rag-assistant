@@ -99,18 +99,23 @@ def build_cases(
     sample: int | None = 2000,
     seed: int = 0,
     codes: frozenset[str] | None = None,
+    examples: Iterable[str] | None = None,
 ) -> list[Case]:
     """One case per distinct title, labelled with its majority code; optionally sampled.
 
     Ties between codes go to the lowest code. Titles whose majority code is not
     a NOC 2021 unit group, or not in ``codes`` when given, are dropped.
     Sampling is uniform over the remaining distinct titles and reproducible for
-    a given ``seed``; cases are returned sorted by title.
+    a given ``seed``; cases are returned sorted by title. ``examples`` are the
+    NOC example titles that mark easy cases (default: those of ``occupations``;
+    pass both languages' examples for French titles).
     """
     by_title: dict[str, Counter[str]] = defaultdict(Counter)
     for (title, code), count in counts.items():
         by_title[title][code] += count
-    examples = {normalize_title(e) for o in occupations.values() for e in o.examples}
+    if examples is None:
+        examples = (e for o in occupations.values() for e in o.examples)
+    examples = {normalize_title(e) for e in examples}
 
     cases = []
     for title in sorted(by_title):
