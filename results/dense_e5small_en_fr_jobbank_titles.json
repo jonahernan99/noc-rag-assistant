@@ -1,0 +1,44 @@
+{
+  "benchmark": "benchmarks/jobbank_titles.csv",
+  "retriever": "dense",
+  "model": "intfloat/multilingual-e5-small",
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "all": {
+    "cases": 2000,
+    "hit_at_1": 0.3135,
+    "hit_at_5": 0.5585,
+    "mrr_at_10": 0.4182093253968258,
+    "minor_group_at_1": 0.3695
+  },
+  "tech": {
+    "cases": 130,
+    "hit_at_1": 0.2846153846153846,
+    "hit_at_5": 0.4461538461538462,
+    "mrr_at_10": 0.36591575091575107,
+    "minor_group_at_1": 0.4
+  },
+  "not_noc_example": {
+    "cases": 1977,
+    "hit_at_1": 0.3115832068791098,
+    "hit_at_5": 0.5558927668184117,
+    "mrr_at_10": 0.4161618533773318,
+    "minor_group_at_1": 0.36722306525037934
+  },
+  "french": {
+    "cases": 601,
+    "hit_at_1": 0.3011647254575707,
+    "hit_at_5": 0.5540765391014975,
+    "mrr_at_10": 0.4105353511343525,
+    "minor_group_at_1": 0.3610648918469218
+  },
+  "english": {
+    "cases": 1399,
+    "hit_at_1": 0.3187991422444603,
+    "hit_at_5": 0.5604002859185132,
+    "mrr_at_10": 0.42150600769256996,
+    "minor_group_at_1": 0.37312365975696926
+  }
+}
