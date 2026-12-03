@@ -22,7 +22,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 
 from nocrag.benchmark import TECH_CODES, Case, looks_french
-from nocrag.bm25 import BM25Index, rank_occupations
+from nocrag.bm25 import BM25Index
+from nocrag.retrievers import Searcher, index_searcher
 
 Retriever = Callable[[str, int], list[str]]
 TOP_K = 10
@@ -83,10 +84,15 @@ def as_dict(results: dict[str, Scores]) -> dict[str, dict]:
     return {name: asdict(scores) for name, scores in results.items()}
 
 
-def bm25_retriever(index: BM25Index) -> Retriever:
-    """Rank occupations by their best BM25 passage."""
+def codes(search: Searcher) -> Retriever:
+    """A retriever returning the codes of a searcher's occupations."""
 
     def retrieve(query: str, k: int) -> list[str]:
-        return [hit.code for hit in rank_occupations(index.search(query, k=50 * k), k=k)]
+        return [hit.code for hit in search(query, k)]
 
     return retrieve
+
+
+def bm25_retriever(index: BM25Index) -> Retriever:
+    """Rank occupations by their best BM25 passage."""
+    return codes(index_searcher(index))
