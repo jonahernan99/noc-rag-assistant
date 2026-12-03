@@ -137,8 +137,10 @@ def make_encoder(model: str):
     return E5Encoder(model)
 
 
-def make_searcher(args: argparse.Namespace, chunks: Sequence[Chunk]) -> Searcher:
-    """The searcher chosen with ``--retriever``."""
+def make_searcher(
+    args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str] = ()
+) -> Searcher:
+    """The searcher chosen with ``--retriever``; ``queries`` known in advance are batch-encoded."""
     searchers = []
     if args.retriever in ("bm25", "hybrid"):
         searchers.append(index_searcher(BM25Index(chunks)))
@@ -147,6 +149,7 @@ def make_searcher(args: argparse.Namespace, chunks: Sequence[Chunk]) -> Searcher
 
         cache = args.cache if args.cache is not None else args.data / "embeddings"
         dense = DenseIndex.build(chunks, make_encoder(args.model), cache_dir=cache)
+        dense.precompute_queries(queries)
         searchers.append(index_searcher(dense))
     return searchers[0] if len(searchers) == 1 else hybrid_searcher(searchers)
 
@@ -222,7 +225,8 @@ def _run_evaluate(args: argparse.Namespace) -> int:
         raise ValueError(f"No cases in {args.benchmark}")
     languages = list(dict.fromkeys(args.languages))
     _, chunks = load_passages(args.data, languages)
-    results = evaluate(cases, codes(make_searcher(args, chunks)))
+    searcher = make_searcher(args, chunks, queries=[case.title for case in cases])
+    results = evaluate(cases, codes(searcher))
     print(f"{'subset':<16} {'cases':>6} {'hit@1':>7} {'hit@5':>7} {'mrr@10':>7} {'minor@1':>8}")
     for name, s in results.items():
         print(

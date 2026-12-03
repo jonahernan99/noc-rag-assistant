@@ -95,3 +95,18 @@ def test_fingerprint_depends_on_text_ids_and_model(chunks):
 def test_build_without_cache_dir_encodes_directly(chunks, word_encoder):
     DenseIndex.build(chunks, word_encoder)
     assert word_encoder.passage_calls == 1
+
+
+def test_precomputed_queries_skip_the_encoder_and_give_the_same_hits(chunks, word_encoder):
+    index = DenseIndex(chunks, word_encoder)
+    before = index.search("software programmer", k=3)
+    calls = word_encoder.query_calls
+    index.precompute_queries(["software programmer", "kitchen helper", "software programmer"])
+    assert word_encoder.query_calls == calls + 1
+    assert index.search("software programmer", k=3) == before
+    index.search_many(["kitchen helper", "software programmer"], k=1)
+    assert word_encoder.query_calls == calls + 1  # both were precomputed
+    index.precompute_queries(["kitchen helper"])  # nothing new to encode
+    assert word_encoder.query_calls == calls + 1
+    index.search_many(["kitchen helper", "data", "data"], k=1)  # "data" encoded once
+    assert word_encoder.query_calls == calls + 2

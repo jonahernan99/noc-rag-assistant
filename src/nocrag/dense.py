@@ -155,6 +155,25 @@ class DenseIndex:
             raise ValueError(
                 f"Got {self.embeddings.shape[0]} embeddings for {len(self.chunks)} passages"
             )
+        self._queries: dict[str, np.ndarray] = {}
+
+    def precompute_queries(self, queries: Sequence[str]) -> None:
+        """Encode queries in batches ahead of time, so later searches for them skip the model.
+
+        Used by evaluation, where every query is known in advance: one batch is
+        about ten times faster on a CPU than encoding the queries one by one.
+        """
+        new = [query for query in dict.fromkeys(queries) if query not in self._queries]
+        if new:
+            vectors = normalize(self.encoder.encode_queries(new))
+            self._queries.update(zip(new, vectors, strict=True))
+
+    def _query_vectors(self, queries: Sequence[str]) -> np.ndarray:
+        missing = [query for query in dict.fromkeys(queries) if query not in self._queries]
+        fresh = {}
+        if missing:
+            fresh = dict(zip(missing, normalize(self.encoder.encode_queries(missing)), strict=True))
+        return np.stack([self._queries[q] if q in self._queries else fresh[q] for q in queries])
 
     def search(self, query: str, k: int = 10) -> list[Hit]:
         """The ``k`` passages most similar to ``query``, best first."""
@@ -164,7 +183,7 @@ class DenseIndex:
         """``search`` for several queries, encoded in one batch."""
         if not queries:
             return []
-        scores = normalize(self.encoder.encode_queries(list(queries))) @ self.embeddings.T
+        scores = self._query_vectors(list(queries)) @ self.embeddings.T
         return [
             [Hit(self.chunks[index], float(row[index])) for index in top_k(row, k)]
             for row in scores

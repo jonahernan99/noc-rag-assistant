@@ -173,7 +173,9 @@ def test_hybrid_search_uses_both_retrievers(data_dir, fake_model, tmp_path, caps
     assert json.loads(capsys.readouterr().out) == []
 
 
-def test_evaluate_records_the_retriever_and_model(data_dir, fake_model, tmp_path, capsys):
+def test_evaluate_records_the_retriever_and_model(
+    data_dir, fake_model, word_encoder, tmp_path, capsys
+):
     bench = tmp_path / "bench.csv"
     bench.write_text(
         "title,code,postings,agreement,in_noc_examples\nkitchen staff,65201,3,1.0,0\n",
@@ -185,6 +187,7 @@ def test_evaluate_records_the_retriever_and_model(data_dir, fake_model, tmp_path
     saved = json.loads(report.read_text(encoding="utf-8"))
     assert (saved["retriever"], saved["model"], saved["rrf_k"]) == ("hybrid", cli.DEFAULT_MODEL, 60)
     assert saved["all"]["hit_at_1"] == 1.0
+    assert word_encoder.query_calls == 1  # titles encoded in one batch before searching
     assert main([*args, "--retriever", "dense"]) == EXIT_OK
     assert "rrf_k" not in json.loads(report.read_text(encoding="utf-8"))
     assert main(args) == EXIT_OK
