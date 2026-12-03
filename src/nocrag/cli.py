@@ -1,4 +1,9 @@
-"""Command-line interface: ``nocrag download``, ``search``, ``benchmark`` and ``evaluate``."""
+"""Command-line interface: ``nocrag download``, ``search``, ``benchmark`` and ``evaluate``.
+
+``search`` and ``evaluate`` take ``--retriever bm25|dense|hybrid``. BM25 needs
+nothing beyond the standard library; dense and hybrid load an embedding model
+(the ``embeddings`` extra) and cache passage embeddings under the data folder.
+"""
 
 from __future__ import annotations
 
@@ -10,14 +15,17 @@ from pathlib import Path
 
 from nocrag import noc
 from nocrag.benchmark import TECH_CODES, build_cases, read_cases, read_jobbank, write_cases
-from nocrag.bm25 import BM25Index, rank_occupations
-from nocrag.chunks import build_chunks
-from nocrag.evaluate import as_dict, bm25_retriever, evaluate
+from nocrag.bm25 import BM25Index
+from nocrag.chunks import Chunk, build_chunks
+from nocrag.evaluate import as_dict, codes, evaluate
+from nocrag.retrievers import RRF_K, Searcher, hybrid_searcher, index_searcher
 
 EXIT_OK = 0
 EXIT_ERROR = 2
 DEFAULT_DATA = Path("data")
 LANGUAGES = tuple(noc.SCHEMAS)
+RETRIEVERS = ("bm25", "dense", "hybrid")
+DEFAULT_MODEL = "intfloat/multilingual-e5-small"
 
 
 def _positive_int(value: str) -> int:
@@ -34,6 +42,25 @@ def _add_languages(command: argparse.ArgumentParser, help_text: str) -> None:
         choices=LANGUAGES,
         default=list(LANGUAGES),
         help=f"{help_text} (default: en fr)",
+    )
+
+
+def _add_retriever(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--retriever",
+        choices=RETRIEVERS,
+        default="bm25",
+        help="bm25 (keywords, no model), dense (embeddings) or hybrid (both, fused; default: bm25)",
+    )
+    command.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help=f"Embedding model for dense and hybrid retrieval (default: {DEFAULT_MODEL})",
+    )
+    command.add_argument(
+        "--cache",
+        type=Path,
+        help="Folder for cached passage embeddings (default: <data>/embeddings)",
     )
 
 
@@ -54,6 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("-k", type=_positive_int, default=5, help="Occupations to show")
     search.add_argument("--json", action="store_true", help="Print JSON instead of text")
     _add_languages(search, "NOC languages to index")
+    _add_retriever(search)
 
     bench = commands.add_parser(
         "benchmark", help="Build a benchmark from employer titles in Job Bank postings"
@@ -72,6 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     score.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
     score.add_argument("--out", type=Path, help="Write the scores as JSON")
     _add_languages(score, "NOC languages to index")
+    _add_retriever(score)
     return parser
 
 
@@ -80,17 +109,46 @@ def load_occupations(data: Path, languages: Sequence[str]) -> dict[str, dict[str
     return {language: noc.load_language(data, language) for language in dict.fromkeys(languages)}
 
 
-def load_index(
+def load_passages(
     data: Path, languages: Sequence[str] = ("en",)
-) -> tuple[dict[str, noc.Occupation], BM25Index]:
-    """Occupations of the first language, and one index over every language's passages."""
+) -> tuple[dict[str, noc.Occupation], list[Chunk]]:
+    """Occupations of the first language, and every language's passages."""
     by_language = load_occupations(data, languages)
     chunks = [
         chunk
         for occupations in by_language.values()
         for chunk in build_chunks(occupations.values())
     ]
-    return next(iter(by_language.values())), BM25Index(chunks)
+    return next(iter(by_language.values())), chunks
+
+
+def load_index(
+    data: Path, languages: Sequence[str] = ("en",)
+) -> tuple[dict[str, noc.Occupation], BM25Index]:
+    """Occupations of the first language, and one BM25 index over every language's passages."""
+    occupations, chunks = load_passages(data, languages)
+    return occupations, BM25Index(chunks)
+
+
+def make_encoder(model: str):
+    """The embedding model; imported here so BM25 needs neither numpy nor torch."""
+    from nocrag.dense import E5Encoder
+
+    return E5Encoder(model)
+
+
+def make_searcher(args: argparse.Namespace, chunks: Sequence[Chunk]) -> Searcher:
+    """The searcher chosen with ``--retriever``."""
+    searchers = []
+    if args.retriever in ("bm25", "hybrid"):
+        searchers.append(index_searcher(BM25Index(chunks)))
+    if args.retriever in ("dense", "hybrid"):
+        from nocrag.dense import DenseIndex
+
+        cache = args.cache if args.cache is not None else args.data / "embeddings"
+        dense = DenseIndex.build(chunks, make_encoder(args.model), cache_dir=cache)
+        searchers.append(index_searcher(dense))
+    return searchers[0] if len(searchers) == 1 else hybrid_searcher(searchers)
 
 
 def _snippet(text: str, width: int = 160) -> str:
@@ -105,9 +163,8 @@ def _run_download(args: argparse.Namespace) -> int:
 
 
 def _run_search(args: argparse.Namespace) -> int:
-    occupations, index = load_index(args.data, args.languages)
-    # Search many passages so each occupation is ranked by its best one.
-    ranked = rank_occupations(index.search(args.query, k=50 * args.k), k=args.k)
+    occupations, chunks = load_passages(args.data, args.languages)
+    ranked = make_searcher(args, chunks)(args.query, args.k)
     if args.json:
         results = [
             {
@@ -127,7 +184,7 @@ def _run_search(args: argparse.Namespace) -> int:
         print("No occupation shares a term with the query.")
     for position, hit in enumerate(ranked, start=1):
         teer = occupations[hit.code].teer
-        print(f"{position}. {hit.code} {hit.title} (TEER {teer}, score {hit.score:.2f})")
+        print(f"{position}. {hit.code} {hit.title} (TEER {teer}, score {hit.score:.4g})")
         print(f"   [{hit.best.section}, {hit.best.language}] {_snippet(hit.best.text)}")
     return EXIT_OK
 
@@ -164,8 +221,8 @@ def _run_evaluate(args: argparse.Namespace) -> int:
     if not cases:
         raise ValueError(f"No cases in {args.benchmark}")
     languages = list(dict.fromkeys(args.languages))
-    _, index = load_index(args.data, languages)
-    results = evaluate(cases, bm25_retriever(index))
+    _, chunks = load_passages(args.data, languages)
+    results = evaluate(cases, codes(make_searcher(args, chunks)))
     print(f"{'subset':<16} {'cases':>6} {'hit@1':>7} {'hit@5':>7} {'mrr@10':>7} {'minor@1':>8}")
     for name, s in results.items():
         print(
@@ -176,7 +233,9 @@ def _run_evaluate(args: argparse.Namespace) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         report = {
             "benchmark": args.benchmark.as_posix(),
-            "retriever": "bm25",
+            "retriever": args.retriever,
+            **({"model": args.model} if args.retriever != "bm25" else {}),
+            **({"rrf_k": RRF_K} if args.retriever == "hybrid" else {}),
             "languages": languages,
             **as_dict(results),
         }
@@ -194,6 +253,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     try:
         return handlers[args.command](args)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ImportError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR

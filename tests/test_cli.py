@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from nocrag import noc
+from nocrag import cli, noc
 from nocrag.cli import EXIT_ERROR, EXIT_OK, main
 
 
@@ -139,3 +139,69 @@ def test_evaluate_with_an_empty_benchmark_is_an_error(data_dir, tmp_path, capsys
     empty.write_text("title,code,postings,agreement,in_noc_examples", encoding="utf-8")
     assert main(["evaluate", "--benchmark", str(empty), "--data", str(data_dir)]) == EXIT_ERROR
     assert "No cases" in capsys.readouterr().err
+
+
+@pytest.fixture
+def fake_model(monkeypatch, word_encoder):
+    """Replace the embedding model with the test encoder, recording the model name asked for."""
+    asked = []
+
+    def make_encoder(model):
+        asked.append(model)
+        return word_encoder
+
+    monkeypatch.setattr(cli, "make_encoder", make_encoder)
+    return asked
+
+
+def test_dense_search_caches_embeddings_in_the_data_folder(data_dir, fake_model, capsys):
+    args = ["search", "staff", "--data", str(data_dir), "-k", "1", "--retriever", "dense"]
+    assert main(args) == EXIT_OK
+    assert capsys.readouterr().out.startswith("1. 65201 Food counter attendants")
+    assert fake_model == [cli.DEFAULT_MODEL]
+    assert len(list((data_dir / "embeddings").glob("*.npy"))) == 1
+
+
+def test_hybrid_search_uses_both_retrievers(data_dir, fake_model, tmp_path, capsys):
+    cache = tmp_path / "cache"
+    args = ["search", "staff", "--data", str(data_dir), "-k", "1", "--json"]
+    assert main([*args, "--retriever", "hybrid", "--cache", str(cache), "--model", "m"]) == 0
+    (result,) = json.loads(capsys.readouterr().out)
+    assert result["code"] == "65201"
+    assert fake_model == ["m"] and list(cache.glob("*.npy"))
+    assert main(args) == EXIT_OK  # BM25 alone finds nothing for "staff"
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_evaluate_records_the_retriever_and_model(data_dir, fake_model, tmp_path, capsys):
+    bench = tmp_path / "bench.csv"
+    bench.write_text(
+        "title,code,postings,agreement,in_noc_examples\nkitchen staff,65201,3,1.0,0\n",
+        encoding="utf-8",
+    )
+    report = tmp_path / "scores.json"
+    args = ["evaluate", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
+    assert main([*args, "--retriever", "hybrid"]) == EXIT_OK
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert (saved["retriever"], saved["model"], saved["rrf_k"]) == ("hybrid", cli.DEFAULT_MODEL, 60)
+    assert saved["all"]["hit_at_1"] == 1.0
+    assert main([*args, "--retriever", "dense"]) == EXIT_OK
+    assert "rrf_k" not in json.loads(report.read_text(encoding="utf-8"))
+    assert main(args) == EXIT_OK
+    assert "model" not in json.loads(report.read_text(encoding="utf-8"))
+
+
+def test_default_model_matches_the_dense_module():
+    from nocrag.dense import DEFAULT_MODEL
+
+    assert cli.DEFAULT_MODEL == DEFAULT_MODEL
+
+
+def test_missing_embedding_library_is_reported(data_dir, monkeypatch, capsys):
+    def make_encoder(model):
+        raise ImportError("Dense retrieval needs sentence-transformers")
+
+    monkeypatch.setattr(cli, "make_encoder", make_encoder)
+    args = ["search", "nurse", "--data", str(data_dir), "--retriever", "dense"]
+    assert main(args) == EXIT_ERROR
+    assert "needs sentence-transformers" in capsys.readouterr().err
