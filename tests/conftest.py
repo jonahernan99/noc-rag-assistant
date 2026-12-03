@@ -228,3 +228,50 @@ def fr_noc_files(tmp_path):
         tmp_path / "fr_elements.csv", FR_ELEMENTS_HEADER, [["5", *row] for row in FR_ELEMENTS_ROWS]
     )
     return structure, elements
+
+
+class WordEncoder:
+    """A deterministic stand-in for an embedding model: one dimension per word.
+
+    ``synonyms`` maps a word to another one's dimension, which imitates what a
+    real model learns (two wordings, one meaning) without downloading it.
+    Calls are counted so tests can check when passages are encoded.
+    """
+
+    name = "test/word-encoder"
+
+    def __init__(self, synonyms=None, dims=256):
+        self.synonyms = synonyms or {}
+        self.dims = dims
+        self.passage_calls = 0
+        self.query_calls = 0
+
+    def _vector(self, text):
+        import zlib
+
+        import numpy as np
+
+        from nocrag.bm25 import tokenize
+
+        vector = np.zeros(self.dims, dtype=np.float32)
+        for token in tokenize(text):
+            token = self.synonyms.get(token, token)
+            vector[zlib.crc32(token.encode()) % self.dims] += 1
+        return vector
+
+    def encode_queries(self, texts):
+        import numpy as np
+
+        self.query_calls += 1
+        return np.stack([self._vector(text) for text in texts])
+
+    def encode_passages(self, texts):
+        import numpy as np
+
+        self.passage_calls += 1
+        return np.stack([self._vector(text) for text in texts])
+
+
+@pytest.fixture
+def word_encoder():
+    return WordEncoder(synonyms={"staff": "helper", "cook": "food"})

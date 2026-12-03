@@ -11,11 +11,12 @@ requires-python = ">=3.10"
 authors = [{ name = "Jonathan Yesid Hernandez Bautista" }]
 license = "MIT"
 license-files = ["LICENSE"]
-keywords = ["rag", "retrieval", "bm25", "llm", "noc", "canada", "open-data"]
+keywords = ["rag", "retrieval", "bm25", "embeddings", "llm", "noc", "canada", "open-data"]
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pytest-cov>=5.0", "ruff>=0.6"]
+embeddings = ["numpy>=1.24", "sentence-transformers>=3.0"]
+dev = ["numpy>=1.24", "pytest>=8.0", "pytest-cov>=5.0", "ruff>=0.6"]
 
 [project.scripts]
 nocrag = "nocrag.cli:main"
