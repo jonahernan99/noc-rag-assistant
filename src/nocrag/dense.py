@@ -6,7 +6,8 @@ meaning to nearby vectors, across wording and, for a multilingual model,
 across English and French. Passages are encoded once; a query is encoded and
 compared with every passage by cosine similarity (a dot product of unit
 vectors), which is fast enough for the NOC's few thousand passages without an
-approximate index.
+approximate index. Passage embeddings can be cached on disk, keyed by the
+model and a hash of the passages.
 
 The encoder is pluggable (``Encoder``), so tests use a small deterministic
 one and the model can be swapped and compared on the benchmark. The default,
@@ -16,7 +17,10 @@ sentence-transformers (install the ``embeddings`` extra).
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
@@ -92,8 +96,46 @@ def top_k(scores: np.ndarray, k: int) -> np.ndarray:
     return candidates[np.lexsort((candidates, -scores[candidates]))]
 
 
+def fingerprint(chunks: Sequence[Chunk], model: str) -> str:
+    """A hash of the model name and every passage's id and text.
+
+    Any change to the passages (a new NOC version, a different split) or to the
+    model gives a different fingerprint, so a stale cache is never reused.
+    """
+    digest = hashlib.sha256(model.encode("utf-8"))
+    for chunk in chunks:
+        digest.update(b"\0" + chunk.id.encode("utf-8") + b"\0" + chunk.text.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def cached_embeddings(chunks: Sequence[Chunk], encoder: Encoder, cache_dir: Path) -> np.ndarray:
+    """Passage embeddings from ``cache_dir``, encoding and saving them on a miss."""
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", encoder.name)
+    path = Path(cache_dir) / f"{slug}-{fingerprint(chunks, encoder.name)[:16]}.npy"
+    if path.exists():
+        embeddings = np.load(path)
+        if embeddings.shape[0] == len(chunks):
+            return embeddings
+    embeddings = normalize(encoder.encode_passages([chunk.text for chunk in chunks]))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".partial")
+    with partial.open("wb") as handle:
+        np.save(handle, embeddings)
+    partial.replace(path)
+    return embeddings
+
+
 class DenseIndex:
     """Passage embeddings searched by cosine similarity."""
+
+    @classmethod
+    def build(
+        cls, chunks: Sequence[Chunk], encoder: Encoder, *, cache_dir: Path | None = None
+    ) -> DenseIndex:
+        """An index over ``chunks``, reusing embeddings cached in ``cache_dir`` if given."""
+        if cache_dir is None or not chunks:
+            return cls(chunks, encoder)
+        return cls(chunks, encoder, embeddings=cached_embeddings(chunks, encoder, cache_dir))
 
     def __init__(
         self,

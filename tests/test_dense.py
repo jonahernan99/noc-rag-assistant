@@ -1,9 +1,11 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from nocrag.bm25 import BM25Index
 from nocrag.chunks import build_chunks
-from nocrag.dense import DenseIndex, normalize, top_k
+from nocrag.dense import DenseIndex, fingerprint, normalize, top_k
 from nocrag.noc import load_noc
 
 
@@ -60,3 +62,36 @@ def test_precomputed_embeddings_skip_encoding_and_are_checked(chunks, word_encod
         DenseIndex(chunks, word_encoder, embeddings=embeddings[:-1])
     with pytest.raises(ValueError, match="empty"):
         DenseIndex([], word_encoder)
+
+
+def test_cache_encodes_passages_once_across_indexes(chunks, word_encoder, tmp_path):
+    first = DenseIndex.build(chunks, word_encoder, cache_dir=tmp_path)
+    second = DenseIndex.build(chunks, word_encoder, cache_dir=tmp_path)
+    assert word_encoder.passage_calls == 1
+    np.testing.assert_array_equal(first.embeddings, second.embeddings)
+    (cached,) = tmp_path.glob("*.npy")
+    assert cached.name.startswith("test_word-encoder-")
+    assert not list(tmp_path.glob("*.partial"))
+
+
+def test_cache_misses_when_passages_or_model_change(chunks, word_encoder, tmp_path):
+    DenseIndex.build(chunks, word_encoder, cache_dir=tmp_path)
+    DenseIndex.build(chunks[:-1], word_encoder, cache_dir=tmp_path)
+    word_encoder.name = "test/another-model"
+    DenseIndex.build(chunks, word_encoder, cache_dir=tmp_path)
+    assert word_encoder.passage_calls == 3
+    assert len(list(tmp_path.glob("*.npy"))) == 3
+
+
+def test_fingerprint_depends_on_text_ids_and_model(chunks):
+    base = fingerprint(chunks, "m")
+    edited = [replace(chunks[0], text=chunks[0].text + " more"), *chunks[1:]]
+    relabelled = [replace(chunks[0], language="fr"), *chunks[1:]]
+    assert fingerprint(chunks, "m") == base
+    assert len({base, fingerprint(edited, "m"), fingerprint(relabelled, "m")}) == 3
+    assert fingerprint(chunks, "other") != base
+
+
+def test_build_without_cache_dir_encodes_directly(chunks, word_encoder):
+    DenseIndex.build(chunks, word_encoder)
+    assert word_encoder.passage_calls == 1
