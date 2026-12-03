@@ -9,8 +9,10 @@ official National Occupational Classification (NOC) 2021.**
 
 > **Status: work in progress.** Retrieval is measured on 2,500 real employer job
 > titles from Job Bank. Indexing the NOC in both official languages raised
-> hit@1 from 0.279 to 0.419, and from 0.038 to 0.469 on French titles. Next:
-> semantic retrieval, then cited answers.
+> hit@1 from 0.279 to 0.419, and from 0.038 to 0.469 on French titles. Adding
+> multilingual embeddings in a hybrid helps on tech titles (0.252 to 0.282)
+> but not overall (0.419 to 0.397), both differences tested on paired cases.
+> Next: cited answers.
 
 The NOC describes all 516 occupation groups used in Canada's labour statistics,
 immigration programs and job postings: what each occupation does, what it
@@ -26,6 +28,15 @@ pip install -e .
 nocrag download          # the NOC 2021 CSV files in English and French (about 14 MB)
 nocrag search "what does a data engineer do" -k 3
 nocrag search "analyste financière" -k 2
+```
+
+Semantic and hybrid retrieval need sentence-transformers and download an
+embedding model (about 470 MB); the first run encodes the 3,096 passages once
+and caches them:
+
+```bash
+pip install -e ".[embeddings]"
+nocrag search "it support level 1-2" --retriever hybrid
 ```
 
 ```text
@@ -69,7 +80,15 @@ of the same unit groups. `--json` prints the full cited passages, and
    then ranked by its best passage, in whichever language matched. Tokens are
    lowercased with accents removed, so "financière" and "financiere" match, and
    English and French stopwords are dropped. BM25 is the baseline that
-   semantic and hybrid retrieval will have to beat.
+   every other retriever has to beat.
+4. **Retrieve by meaning, or both** (`nocrag.dense`, `nocrag.retrievers`).
+   `--retriever dense` encodes passages and queries with
+   [multilingual E5 small](https://huggingface.co/intfloat/multilingual-e5-small)
+   and ranks by cosine similarity, so wording that shares no word with the NOC
+   can still match. `--retriever hybrid` fuses the BM25 and dense occupation
+   rankings with reciprocal rank fusion (RRF), which uses ranks only, so the
+   two kinds of scores need no calibration. The RRF constant is the
+   published default (60), not tuned on the benchmark.
 
 ## Measuring retrieval on real job titles
 
@@ -122,6 +141,57 @@ What the numbers say:
   majority code 94% of the time, and some labels look wrong, so no retriever
   can reach 1.0.
 
+### Keywords, embeddings or both
+
+```bash
+nocrag evaluate --benchmark benchmarks/jobbank_titles.csv --retriever hybrid --out results/hybrid_e5small_en_fr_jobbank_titles.json
+nocrag compare --benchmark benchmarks/jobbank_titles.csv --baseline bm25 --candidate hybrid
+```
+
+hit@1 (hit@5 in brackets), all with the bilingual index:
+
+| Benchmark (cases) | BM25 | Dense (E5 small) | Hybrid (RRF) |
+| --- | ---: | ---: | ---: |
+| All titles (2,000) | **0.419** (0.650) | 0.314 (0.558) | 0.397 (**0.672**) |
+| French-looking titles (601) | **0.469 (0.704)** | 0.301 (0.554) | 0.383 (0.694) |
+| English-looking titles (1,399) | 0.397 (0.627) | 0.319 (0.560) | **0.403 (0.663)** |
+| Tech titles (500) | 0.252 (0.494) | 0.244 (0.456) | **0.282 (0.504)** |
+
+Results: [dense](results/dense_e5small_en_fr_jobbank_titles.json) and
+[hybrid](results/hybrid_e5small_en_fr_jobbank_titles.json) on the general set,
+[dense](results/dense_e5small_en_fr_jobbank_tech_titles.json) and
+[hybrid](results/hybrid_e5small_en_fr_jobbank_tech_titles.json) on tech titles.
+`nocrag compare` tests the hit@1 difference with an exact McNemar test on the
+cases where only one retriever is right, since both answer the same titles:
+
+| Benchmark | Right only with BM25 | Right only with hybrid | p |
+| --- | ---: | ---: | ---: |
+| All titles | 194 | 150 | 0.020 |
+| Tech titles | 18 | 33 | 0.049 |
+
+([general](results/compare_bm25_hybrid_e5small_jobbank_titles.json),
+[tech](results/compare_bm25_hybrid_e5small_jobbank_tech_titles.json))
+
+- **Embeddings alone are worse than BM25 here.** Many employer titles contain
+  an exact NOC example title ("sr data engineer" is an example of 21211 Data
+  scientists), which BM25 matches word for word while the small model drifts
+  to a neighbour (21311 Computer engineers).
+- **The two are right on different titles.** On the general set, 351 titles
+  are right only with BM25 and 140 only with dense retrieval; picking the
+  right one each time would give 0.489. Dense retrieval wins on paraphrases
+  ("outside sales representative - uncapped commissions" to sales and account
+  representatives in wholesale trade, "it operations analyst iii" to
+  information systems specialists).
+- **The hybrid helps where BM25 is weakest.** On tech titles, where
+  neighbouring occupations share vocabulary, it raises hit@1 from 0.252 to
+  0.282 (p = 0.049). On the general set it raises hit@5 but lowers hit@1,
+  mostly on French titles (0.469 to 0.383), where the small model is much
+  weaker than the French NOC matched word for word.
+- Both p-values are close to 0.05 and come from one model and one fusion
+  setting, so they are evidence, not a final verdict. A larger model and a
+  fusion weight chosen on a separate sample of titles are the next things to
+  try; tuning them on these benchmarks would overstate the result.
+
 ## Roadmap
 
 - [x] NOC 2021 reader and download command
@@ -130,7 +200,9 @@ What the numbers say:
 - [x] Retrieval benchmark from real job postings: employer titles with the NOC
       code their postings were classified under (hit@1, hit@5, MRR@10)
 - [x] Bilingual index with the French NOC
-- [ ] Semantic retrieval with sentence embeddings, and a hybrid of both
+- [x] Semantic retrieval with sentence embeddings, and a hybrid of both
+- [x] Paired comparison of two retrievers (`nocrag compare`)
+- [ ] Larger embedding model and a fusion weight tuned on a separate sample
 - [ ] Answers generated from retrieved passages, with citations and a
       faithfulness check
 - [ ] HTTP API (FastAPI) and Docker image
@@ -143,8 +215,8 @@ ruff check . && ruff format --check .
 pytest --cov=nocrag
 ```
 
-Tests use small CSV files in the real format, so they run without downloading
-anything.
+Tests use small CSV files in the real format and a deterministic stand-in for
+the embedding model, so they run without downloading anything.
 
 ## Data source and license
 
