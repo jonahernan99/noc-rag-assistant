@@ -208,3 +208,25 @@ def test_missing_embedding_library_is_reported(data_dir, monkeypatch, capsys):
     args = ["search", "nurse", "--data", str(data_dir), "--retriever", "dense"]
     assert main(args) == EXIT_ERROR
     assert "needs sentence-transformers" in capsys.readouterr().err
+
+
+def test_compare_reports_both_retrievers_and_the_test(data_dir, fake_model, tmp_path, capsys):
+    bench = tmp_path / "bench.csv"
+    bench.write_text(
+        "title,code,postings,agreement,in_noc_examples\n"
+        "kitchen staff,65201,3,1.0,0\nstaff,65201,1,1.0,0\napplication programmer,21232,2,1.0,1\n",
+        encoding="utf-8",
+    )
+    report = tmp_path / "compare.json"
+    args = ["compare", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
+    assert main(args) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "Right only with bm25: 0; only with hybrid: 1; exact McNemar p = 1" in out
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert (saved["baseline"], saved["candidate"], saved["cases"]) == ("bm25", "hybrid", 3)
+    assert saved["model"] == cli.DEFAULT_MODEL
+    assert main([*args, "--candidate", "bm25"]) == EXIT_OK
+    assert "model" not in json.loads(report.read_text(encoding="utf-8"))
+    empty = tmp_path / "empty.csv"
+    empty.write_text("title,code,postings,agreement,in_noc_examples\n", encoding="utf-8")
+    assert main(["compare", "--benchmark", str(empty), "--data", str(data_dir)]) == EXIT_ERROR

@@ -14,10 +14,16 @@ under. Reported per subset:
 Subsets: all cases, tech occupations only, cases whose title is not literally
 a NOC example title (the harder, more realistic part), and titles that look
 French or English (``benchmark.looks_french``), since Job Bank mixes both.
+
+``compare`` tests whether two retrievers differ in hit@1 on the same cases with
+an exact McNemar test, which looks only at the cases where exactly one of them
+is right; comparing two separate proportions would ignore that the cases are
+shared.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 
@@ -78,6 +84,51 @@ def evaluate(cases: Sequence[Case], retrieve: Retriever) -> dict[str, Scores]:
         ]
         results[name] = score([c for c, _ in pairs], [r for _, r in pairs])
     return results
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """hit@1 of two retrievers on the same cases, with an exact McNemar test."""
+
+    cases: int
+    baseline_hit_at_1: float
+    candidate_hit_at_1: float
+    only_baseline: int
+    """Cases only the baseline ranks right first."""
+    only_candidate: int
+    p_value: float
+    """Two-sided exact McNemar p-value: the chance of a split of the disagreements at
+    least this uneven if both retrievers were equally good."""
+
+
+def mcnemar_p(only_first: int, only_second: int) -> float:
+    """Two-sided exact McNemar test: a binomial test on the cases where two systems disagree."""
+    if only_first < 0 or only_second < 0:
+        raise ValueError("Counts must be non-negative")
+    n = only_first + only_second
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, i) for i in range(min(only_first, only_second) + 1))
+    return min(1.0, 2 * tail / 2**n)
+
+
+def compare(cases: Sequence[Case], baseline: Retriever, candidate: Retriever) -> Comparison:
+    """Paired hit@1 comparison: both retrievers answer every case."""
+    if not cases:
+        raise ValueError("Need at least one case to compare")
+    first = [baseline(case.title, 1)[:1] == [case.code] for case in cases]
+    second = [candidate(case.title, 1)[:1] == [case.code] for case in cases]
+    only_first = sum(a and not b for a, b in zip(first, second, strict=True))
+    only_second = sum(b and not a for a, b in zip(first, second, strict=True))
+    n = len(cases)
+    return Comparison(
+        n,
+        sum(first) / n,
+        sum(second) / n,
+        only_first,
+        only_second,
+        mcnemar_p(only_first, only_second),
+    )
 
 
 def as_dict(results: dict[str, Scores]) -> dict[str, dict]:

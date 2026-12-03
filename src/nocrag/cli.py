@@ -1,4 +1,4 @@
-"""Command-line interface: ``nocrag download``, ``search``, ``benchmark`` and ``evaluate``.
+"""The ``nocrag`` commands: ``download``, ``search``, ``benchmark``, ``evaluate`` and ``compare``.
 
 ``search`` and ``evaluate`` take ``--retriever bm25|dense|hybrid``. BM25 needs
 nothing beyond the standard library; dense and hybrid load an embedding model
@@ -11,13 +11,14 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
 
 from nocrag import noc
 from nocrag.benchmark import TECH_CODES, build_cases, read_cases, read_jobbank, write_cases
 from nocrag.bm25 import BM25Index
 from nocrag.chunks import Chunk, build_chunks
-from nocrag.evaluate import as_dict, codes, evaluate
+from nocrag.evaluate import as_dict, codes, compare, evaluate
 from nocrag.retrievers import RRF_K, Searcher, hybrid_searcher, index_searcher
 
 EXIT_OK = 0
@@ -45,13 +46,15 @@ def _add_languages(command: argparse.ArgumentParser, help_text: str) -> None:
     )
 
 
-def _add_retriever(command: argparse.ArgumentParser) -> None:
-    command.add_argument(
-        "--retriever",
-        choices=RETRIEVERS,
-        default="bm25",
-        help="bm25 (keywords, no model), dense (embeddings) or hybrid (both, fused; default: bm25)",
-    )
+def _add_retriever(command: argparse.ArgumentParser, *, choose: bool = True) -> None:
+    if choose:
+        command.add_argument(
+            "--retriever",
+            choices=RETRIEVERS,
+            default="bm25",
+            help="bm25 (keywords, no model), dense (embeddings) or hybrid (both fused; "
+            "default: bm25)",
+        )
     command.add_argument(
         "--model",
         default=DEFAULT_MODEL,
@@ -101,6 +104,17 @@ def build_parser() -> argparse.ArgumentParser:
     score.add_argument("--out", type=Path, help="Write the scores as JSON")
     _add_languages(score, "NOC languages to index")
     _add_retriever(score)
+
+    pair = commands.add_parser(
+        "compare", help="Test whether two retrievers differ in hit@1 on a benchmark"
+    )
+    pair.add_argument("--benchmark", type=Path, required=True, help="Benchmark CSV")
+    pair.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
+    pair.add_argument("--baseline", choices=RETRIEVERS, default="bm25", help="(default: bm25)")
+    pair.add_argument("--candidate", choices=RETRIEVERS, default="hybrid", help="(default: hybrid)")
+    pair.add_argument("--out", type=Path, help="Write the comparison as JSON")
+    _add_languages(pair, "NOC languages to index")
+    _add_retriever(pair, choose=False)
     return parser
 
 
@@ -138,13 +152,20 @@ def make_encoder(model: str):
 
 
 def make_searcher(
-    args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str] = ()
+    args: argparse.Namespace,
+    chunks: Sequence[Chunk],
+    queries: Sequence[str] = (),
+    retriever: str | None = None,
 ) -> Searcher:
-    """The searcher chosen with ``--retriever``; ``queries`` known in advance are batch-encoded."""
+    """The searcher named by ``retriever`` (default: ``--retriever``).
+
+    ``queries`` known in advance are batch-encoded.
+    """
+    retriever = retriever or args.retriever
     searchers = []
-    if args.retriever in ("bm25", "hybrid"):
+    if retriever in ("bm25", "hybrid"):
         searchers.append(index_searcher(BM25Index(chunks)))
-    if args.retriever in ("dense", "hybrid"):
+    if retriever in ("dense", "hybrid"):
         from nocrag.dense import DenseIndex
 
         cache = args.cache if args.cache is not None else args.data / "embeddings"
@@ -247,6 +268,40 @@ def _run_evaluate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _run_compare(args: argparse.Namespace) -> int:
+    cases = read_cases(args.benchmark)
+    if not cases:
+        raise ValueError(f"No cases in {args.benchmark}")
+    languages = list(dict.fromkeys(args.languages))
+    _, chunks = load_passages(args.data, languages)
+    titles = [case.title for case in cases]
+    baseline, candidate = (
+        codes(make_searcher(args, chunks, titles, retriever=name))
+        for name in (args.baseline, args.candidate)
+    )
+    result = compare(cases, baseline, candidate)
+    print(f"{args.baseline} hit@1 {result.baseline_hit_at_1:.3f}")
+    print(f"{args.candidate} hit@1 {result.candidate_hit_at_1:.3f}")
+    print(
+        f"Right only with {args.baseline}: {result.only_baseline}; "
+        f"only with {args.candidate}: {result.only_candidate}; "
+        f"exact McNemar p = {result.p_value:.3g} ({result.cases} cases)"
+    )
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        uses_model = {args.baseline, args.candidate} & {"dense", "hybrid"}
+        report = {
+            "benchmark": args.benchmark.as_posix(),
+            "baseline": args.baseline,
+            "candidate": args.candidate,
+            **({"model": args.model} if uses_model else {}),
+            "languages": languages,
+            **asdict(result),
+        }
+        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handlers = {
@@ -254,6 +309,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "search": _run_search,
         "benchmark": _run_benchmark,
         "evaluate": _run_evaluate,
+        "compare": _run_compare,
     }
     try:
         return handlers[args.command](args)
