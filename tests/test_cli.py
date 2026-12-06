@@ -236,3 +236,36 @@ def test_compare_reports_both_retrievers_and_the_test(data_dir, fake_model, tmp_
     empty = tmp_path / "empty.csv"
     empty.write_text("title,code,postings,agreement,in_noc_examples\n", encoding="utf-8")
     assert main(["compare", "--benchmark", str(empty), "--data", str(data_dir)]) == EXIT_ERROR
+
+
+def test_tune_chooses_a_weight_and_hybrid_uses_it(data_dir, fake_model, tmp_path, capsys):
+    bench = tmp_path / "dev.csv"
+    bench.write_text(
+        "title,code,postings,agreement,in_noc_examples\n"
+        "kitchen staff,65201,3,1.0,0\napplication programmer,21232,2,1.0,1\n",
+        encoding="utf-8",
+    )
+    report = tmp_path / "tune.json"
+    args = ["tune", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
+    assert main(args) == EXIT_OK
+    out = capsys.readouterr().out
+    assert out.splitlines()[0].split() == ["bm25", "weight", "hit@1", "hit@5", "mrr@10"]
+    assert "<- chosen" in out and "Best BM25 weight:" in out
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert [row["bm25_weight"] for row in saved["by_weight"]][::5] == [0.0, 0.5, 1.0]
+    assert 0 <= saved["best_bm25_weight"] <= 1 and saved["model"] == cli.DEFAULT_MODEL
+
+    scores = tmp_path / "scores.json"
+    evaluate = [
+        "evaluate",
+        "--benchmark",
+        str(bench),
+        "--data",
+        str(data_dir),
+        "--out",
+        str(scores),
+    ]
+    assert main([*evaluate, "--retriever", "hybrid", "--bm25-weight", "0.7"]) == EXIT_OK
+    assert json.loads(scores.read_text(encoding="utf-8"))["bm25_weight"] == 0.7
+    with pytest.raises(SystemExit):
+        main([*evaluate, "--bm25-weight", "1.5"])

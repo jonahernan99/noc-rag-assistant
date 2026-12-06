@@ -1,8 +1,10 @@
-"""The ``nocrag`` commands: ``download``, ``search``, ``benchmark``, ``evaluate`` and ``compare``.
+"""The ``nocrag`` commands: download, search, benchmark, evaluate, compare and tune.
 
 ``search`` and ``evaluate`` take ``--retriever bm25|dense|hybrid``. BM25 needs
 nothing beyond the standard library; dense and hybrid load an embedding model
 (the ``embeddings`` extra) and cache passage embeddings under the data folder.
+``--bm25-weight`` sets how much the hybrid trusts BM25 against embeddings;
+``tune`` chooses it on a development benchmark.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from nocrag.bm25 import BM25Index
 from nocrag.chunks import Chunk, build_chunks
 from nocrag.evaluate import as_dict, codes, compare, evaluate
 from nocrag.retrievers import RRF_K, Searcher, hybrid_searcher, index_searcher
+from nocrag.tuning import DEFAULT_BM25_WEIGHT, tune_bm25_weight
 
 EXIT_OK = 0
 EXIT_ERROR = 2
@@ -33,6 +36,13 @@ def _positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def _weight(value: str) -> float:
+    number = float(value)
+    if not 0 <= number <= 1:
+        raise argparse.ArgumentTypeError("must be between 0 and 1")
     return number
 
 
@@ -64,6 +74,13 @@ def _add_retriever(command: argparse.ArgumentParser, *, choose: bool = True) -> 
         "--cache",
         type=Path,
         help="Folder for cached passage embeddings (default: <data>/embeddings)",
+    )
+    command.add_argument(
+        "--bm25-weight",
+        type=_weight,
+        default=DEFAULT_BM25_WEIGHT,
+        help="Hybrid only: weight of BM25 in the fusion, embeddings get the rest "
+        f"(default: {DEFAULT_BM25_WEIGHT}, plain RRF)",
     )
 
 
@@ -123,6 +140,15 @@ def build_parser() -> argparse.ArgumentParser:
     pair.add_argument("--out", type=Path, help="Write the comparison as JSON")
     _add_languages(pair, "NOC languages to index")
     _add_retriever(pair, choose=False)
+
+    tune = commands.add_parser(
+        "tune", help="Choose the hybrid's BM25 weight on a development benchmark"
+    )
+    tune.add_argument("--benchmark", type=Path, required=True, help="Development benchmark CSV")
+    tune.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
+    tune.add_argument("--out", type=Path, help="Write the scores per weight as JSON")
+    _add_languages(tune, "NOC languages to index")
+    _add_retriever(tune, choose=False)
     return parser
 
 
@@ -174,13 +200,20 @@ def make_searcher(
     if retriever in ("bm25", "hybrid"):
         searchers.append(index_searcher(BM25Index(chunks)))
     if retriever in ("dense", "hybrid"):
-        from nocrag.dense import DenseIndex
+        searchers.append(_dense_searcher(args, chunks, queries))
+    if len(searchers) == 1:
+        return searchers[0]
+    weight = args.bm25_weight
+    return hybrid_searcher(searchers, weights=(weight, 1 - weight))
 
-        cache = args.cache if args.cache is not None else args.data / "embeddings"
-        dense = DenseIndex.build(chunks, make_encoder(args.model), cache_dir=cache)
-        dense.precompute_queries(queries)
-        searchers.append(index_searcher(dense))
-    return searchers[0] if len(searchers) == 1 else hybrid_searcher(searchers)
+
+def _dense_searcher(args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str]):
+    from nocrag.dense import DenseIndex
+
+    cache = args.cache if args.cache is not None else args.data / "embeddings"
+    dense = DenseIndex.build(chunks, make_encoder(args.model), cache_dir=cache)
+    dense.precompute_queries(queries)
+    return index_searcher(dense)
 
 
 def _snippet(text: str, width: int = 160) -> str:
@@ -272,7 +305,11 @@ def _run_evaluate(args: argparse.Namespace) -> int:
             "benchmark": args.benchmark.as_posix(),
             "retriever": args.retriever,
             **({"model": args.model} if args.retriever != "bm25" else {}),
-            **({"rrf_k": RRF_K} if args.retriever == "hybrid" else {}),
+            **(
+                {"rrf_k": RRF_K, "bm25_weight": args.bm25_weight}
+                if args.retriever == "hybrid"
+                else {}
+            ),
             "languages": languages,
             **as_dict(results),
         }
@@ -307,8 +344,39 @@ def _run_compare(args: argparse.Namespace) -> int:
             "baseline": args.baseline,
             "candidate": args.candidate,
             **({"model": args.model} if uses_model else {}),
+            **({"bm25_weight": args.bm25_weight} if "hybrid" in uses_model else {}),
             "languages": languages,
             **asdict(result),
+        }
+        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return EXIT_OK
+
+
+def _run_tune(args: argparse.Namespace) -> int:
+    cases = read_cases(args.benchmark)
+    if not cases:
+        raise ValueError(f"No cases in {args.benchmark}")
+    languages = list(dict.fromkeys(args.languages))
+    _, chunks = load_passages(args.data, languages)
+    titles = [case.title for case in cases]
+    bm25 = index_searcher(BM25Index(chunks))
+    tuning = tune_bm25_weight(cases, bm25, _dense_searcher(args, chunks, titles))
+    print(f"{'bm25 weight':>11} {'hit@1':>7} {'hit@5':>7} {'mrr@10':>7}")
+    for weight, s in tuning.scores.items():
+        mark = "  <- chosen" if weight == tuning.best_weight else ""
+        print(f"{weight:>11.1f} {s.hit_at_1:>7.3f} {s.hit_at_5:>7.3f} {s.mrr_at_10:>7.3f}{mark}")
+    print(f"Best BM25 weight: {tuning.best_weight} ({len(cases)} cases)")
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        report = {
+            "benchmark": args.benchmark.as_posix(),
+            "model": args.model,
+            "rrf_k": RRF_K,
+            "languages": languages,
+            "best_bm25_weight": tuning.best_weight,
+            "by_weight": [
+                {"bm25_weight": weight, **asdict(s)} for weight, s in tuning.scores.items()
+            ],
         }
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return EXIT_OK
@@ -322,6 +390,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "benchmark": _run_benchmark,
         "evaluate": _run_evaluate,
         "compare": _run_compare,
+        "tune": _run_tune,
     }
     try:
         return handlers[args.command](args)
