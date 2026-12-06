@@ -10,9 +10,10 @@ official National Occupational Classification (NOC) 2021.**
 > **Status: work in progress.** Retrieval is measured on 2,500 real employer job
 > titles from Job Bank. Indexing the NOC in both official languages raised
 > hit@1 from 0.279 to 0.419, and from 0.038 to 0.469 on French titles. Adding
-> multilingual embeddings in a hybrid helps on tech titles (0.252 to 0.282)
-> but not overall (0.419 to 0.397), both differences tested on paired cases.
-> Next: cited answers.
+> multilingual embeddings in a hybrid, with the fusion weight tuned on separate
+> titles, beats keyword search overall (0.419 to 0.443) and on tech titles
+> (0.252 to 0.296), both differences tested on paired cases. Next: cited
+> answers.
 
 The NOC describes all 516 occupation groups used in Canada's labour statistics,
 immigration programs and job postings: what each occupation does, what it
