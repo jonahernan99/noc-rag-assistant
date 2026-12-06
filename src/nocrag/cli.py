@@ -137,6 +137,15 @@ def build_parser() -> argparse.ArgumentParser:
     pair.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
     pair.add_argument("--baseline", choices=RETRIEVERS, default="bm25", help="(default: bm25)")
     pair.add_argument("--candidate", choices=RETRIEVERS, default="hybrid", help="(default: hybrid)")
+    pair.add_argument(
+        "--candidate-model",
+        help="Embedding model of the candidate, to compare two models (default: --model)",
+    )
+    pair.add_argument(
+        "--candidate-bm25-weight",
+        type=_weight,
+        help="BM25 weight of a hybrid candidate (default: --bm25-weight)",
+    )
     pair.add_argument("--out", type=Path, help="Write the comparison as JSON")
     _add_languages(pair, "NOC languages to index")
     _add_retriever(pair, choose=False)
@@ -324,16 +333,23 @@ def _run_compare(args: argparse.Namespace) -> int:
     languages = list(dict.fromkeys(args.languages))
     _, chunks = load_passages(args.data, languages)
     titles = [case.title for case in cases]
-    baseline, candidate = (
-        codes(make_searcher(args, chunks, titles, retriever=name))
-        for name in (args.baseline, args.candidate)
-    )
+    # The candidate may use another embedding model or BM25 weight than the baseline.
+    settings = argparse.Namespace(**vars(args))
+    if args.candidate_model is not None:
+        settings.model = args.candidate_model
+    if args.candidate_bm25_weight is not None:
+        settings.bm25_weight = args.candidate_bm25_weight
+    baseline = codes(make_searcher(args, chunks, titles, retriever=args.baseline))
+    candidate = codes(make_searcher(settings, chunks, titles, retriever=args.candidate))
     result = compare(cases, baseline, candidate)
-    print(f"{args.baseline} hit@1 {result.baseline_hit_at_1:.3f}")
-    print(f"{args.candidate} hit@1 {result.candidate_hit_at_1:.3f}")
+    first, second = _label(args, args.baseline), _label(settings, args.candidate)
+    if first == second:
+        first, second = f"{first} (baseline)", f"{second} (candidate)"
+    print(f"{first} hit@1 {result.baseline_hit_at_1:.3f}")
+    print(f"{second} hit@1 {result.candidate_hit_at_1:.3f}")
     print(
-        f"Right only with {args.baseline}: {result.only_baseline}; "
-        f"only with {args.candidate}: {result.only_candidate}; "
+        f"Right only with {first}: {result.only_baseline}; "
+        f"only with {second}: {result.only_candidate}; "
         f"exact McNemar p = {result.p_value:.3g} ({result.cases} cases)"
     )
     if args.out is not None:
@@ -345,11 +361,31 @@ def _run_compare(args: argparse.Namespace) -> int:
             "candidate": args.candidate,
             **({"model": args.model} if uses_model else {}),
             **({"bm25_weight": args.bm25_weight} if "hybrid" in uses_model else {}),
+            **(
+                {"candidate_model": settings.model}
+                if args.candidate in ("dense", "hybrid") and settings.model != args.model
+                else {}
+            ),
+            **(
+                {"candidate_bm25_weight": settings.bm25_weight}
+                if args.candidate == "hybrid" and settings.bm25_weight != args.bm25_weight
+                else {}
+            ),
             "languages": languages,
             **asdict(result),
         }
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return EXIT_OK
+
+
+def _label(settings: argparse.Namespace, retriever: str) -> str:
+    """A retriever's name with the settings that tell two configurations apart."""
+    if retriever == "bm25":
+        return retriever
+    model = settings.model.rsplit("/", 1)[-1]
+    if retriever == "dense":
+        return f"dense {model}"
+    return f"hybrid {model} w={settings.bm25_weight}"
 
 
 def _run_tune(args: argparse.Namespace) -> int:

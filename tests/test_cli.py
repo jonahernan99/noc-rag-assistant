@@ -227,7 +227,7 @@ def test_compare_reports_both_retrievers_and_the_test(data_dir, fake_model, tmp_
     args = ["compare", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
     assert main(args) == EXIT_OK
     out = capsys.readouterr().out
-    assert "Right only with bm25: 0; only with hybrid: 1; exact McNemar p = 1" in out
+    assert "Right only with bm25: 0; only with hybrid multilingual-e5-small w=0.5: 1;" in out
     saved = json.loads(report.read_text(encoding="utf-8"))
     assert (saved["baseline"], saved["candidate"], saved["cases"]) == ("bm25", "hybrid", 3)
     assert saved["model"] == cli.DEFAULT_MODEL
@@ -269,3 +269,24 @@ def test_tune_chooses_a_weight_and_hybrid_uses_it(data_dir, fake_model, tmp_path
     assert json.loads(scores.read_text(encoding="utf-8"))["bm25_weight"] == 0.7
     with pytest.raises(SystemExit):
         main([*evaluate, "--bm25-weight", "1.5"])
+
+
+def test_compare_two_models_or_weights(data_dir, fake_model, tmp_path, capsys):
+    bench = tmp_path / "bench.csv"
+    bench.write_text(
+        "title,code,postings,agreement,in_noc_examples\nkitchen staff,65201,3,1.0,0\n",
+        encoding="utf-8",
+    )
+    report = tmp_path / "compare.json"
+    args = ["compare", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
+    pair = ["--baseline", "hybrid", "--candidate", "hybrid"]
+    assert main([*args, *pair, "--candidate-model", "big", "--candidate-bm25-weight", "0.9"]) == 0
+    out = capsys.readouterr().out
+    assert "hybrid multilingual-e5-small w=0.5 hit@1" in out and "hybrid big w=0.9 hit@1" in out
+    assert fake_model == [cli.DEFAULT_MODEL, "big"]
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert (saved["candidate_model"], saved["candidate_bm25_weight"]) == ("big", 0.9)
+    assert main([*args, *pair]) == EXIT_OK
+    assert "(baseline)" in capsys.readouterr().out
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert "candidate_model" not in saved and "candidate_bm25_weight" not in saved
