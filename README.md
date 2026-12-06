@@ -233,6 +233,55 @@ benchmarks (hit@1, hit@5 in brackets):
 - The weight was chosen once, on titles the test sets do not contain, and
   both development samples agreed on it.
 
+### A larger embedding model
+
+[`multilingual-e5-base`](https://huggingface.co/intfloat/multilingual-e5-base)
+has about 2.4 times the parameters of the small model (278 M vs. 118 M) and
+took about 25 minutes, model download included, instead of about 10 to encode
+the 3,096 passages on a laptop CPU (cached afterwards). Each test set uses the weight its own
+development sample chose, as above: 0.9 for the general sample, 0.5 for tech
+titles ([general](results/tune_e5base_jobbank_titles_dev.json),
+[tech](results/tune_e5base_jobbank_tech_titles_dev.json)).
+
+```bash
+nocrag tune --benchmark benchmarks/jobbank_titles_dev.csv --model intfloat/multilingual-e5-base
+nocrag compare --benchmark benchmarks/jobbank_titles.csv --baseline hybrid --candidate hybrid \
+  --bm25-weight 0.8 --candidate-model intfloat/multilingual-e5-base --candidate-bm25-weight 0.9
+```
+
+hit@1, with the exact McNemar p-value of each paired comparison:
+
+| Benchmark | Dense small | Dense base | Hybrid small (`w = 0.8`) | **Hybrid base** (tuned `w`) | Hybrid base vs. BM25 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All titles (2,000) | 0.314 | 0.323 (p = 0.33) | 0.431 | **0.443** (p = 0.050) | 0.419 to 0.443, p < 0.001 |
+| French-looking titles (601) | 0.301 | 0.314 | 0.456 | **0.484** | 0.469 to 0.484 |
+| Tech titles (500) | 0.244 | 0.232 (p = 0.56) | 0.280 | **0.296** (p = 0.29) | 0.252 to 0.296, p = 0.005 |
+
+(p-values in the base columns compare with the small model on the same
+titles; results: [dense](results/dense_e5base_en_fr_jobbank_titles.json),
+[hybrid](results/hybrid_w09_e5base_en_fr_jobbank_titles.json),
+[tech dense](results/dense_e5base_en_fr_jobbank_tech_titles.json),
+[tech hybrid](results/hybrid_w05_e5base_en_fr_jobbank_tech_titles.json), and the
+`compare_*e5base*` files in [`results/`](results/))
+
+- **On its own, the larger model is not detectably better.** Dense retrieval
+  gains 0.009 on the general set and loses 0.012 on tech titles, both well
+  within chance (p = 0.33 and 0.56).
+- **In the tuned hybrid it helps a little.** It reaches the best scores so
+  far, 0.443 on all titles and 0.296 on tech titles, and is the first
+  configuration to beat BM25 on French titles (0.484 vs. 0.469). Against the
+  tuned small hybrid the gain is borderline on the general set (p = 0.050) and
+  not significant on tech titles (p = 0.29). The two hybrids also differ in
+  weight, so this compares configurations, not models alone.
+- **Against BM25 the evidence is now strong**: 64 titles are right only with
+  the base hybrid and 16 only with BM25 on the general set (p < 0.001), and 39
+  against 17 on tech titles (p = 0.005).
+- **Most of the gain came from tuning, not size.** Weighting the fusion took
+  the small hybrid from 0.397 to 0.431 on the general set; the larger model
+  added 0.012 more at 2.4 times the encoding cost. The two tech development
+  picks (0.8 for small, 0.5 for base) come from only 300 titles, so the tech
+  weight is the least certain setting here.
+
 ## Roadmap
 
 - [x] NOC 2021 reader and download command
@@ -243,7 +292,7 @@ benchmarks (hit@1, hit@5 in brackets):
 - [x] Bilingual index with the French NOC
 - [x] Semantic retrieval with sentence embeddings, and a hybrid of both
 - [x] Paired comparison of two retrievers (`nocrag compare`)
-- [ ] Larger embedding model and a fusion weight tuned on a separate sample
+- [x] Larger embedding model and a fusion weight tuned on a separate sample
 - [ ] Answers generated from retrieved passages, with citations and a
       faithfulness check
 - [ ] HTTP API (FastAPI) and Docker image
