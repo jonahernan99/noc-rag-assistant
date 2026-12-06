@@ -188,9 +188,50 @@ cases where only one retriever is right, since both answer the same titles:
   mostly on French titles (0.469 to 0.383), where the small model is much
   weaker than the French NOC matched word for word.
 - Both p-values are close to 0.05 and come from one model and one fusion
-  setting, so they are evidence, not a final verdict. A larger model and a
-  fusion weight chosen on a separate sample of titles are the next things to
-  try; tuning them on these benchmarks would overstate the result.
+  setting, so they are evidence, not a final verdict.
+
+### Tuning the fusion on separate titles
+
+Plain RRF trusts BM25 and embeddings equally, but BM25 is the stronger of the
+two here. Weighted RRF gives BM25 a weight `w` and embeddings `1 - w`. Picking
+`w` on the test benchmarks would overstate the result, so it is chosen on two
+**development samples** drawn with another seed and sharing no title with the
+test sets (1,000 general and 300 tech titles,
+[`benchmarks/`](benchmarks/README.md)):
+
+```bash
+nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_titles_dev.csv --sample 1000 --seed 1 \
+  --exclude benchmarks/jobbank_titles.csv benchmarks/jobbank_tech_titles.csv
+nocrag tune --benchmark benchmarks/jobbank_titles_dev.csv
+nocrag evaluate --benchmark benchmarks/jobbank_titles.csv --retriever hybrid --bm25-weight 0.8
+```
+
+On both development samples hit@1 peaks at **`w = 0.8`**
+([general](results/tune_e5small_jobbank_titles_dev.json),
+[tech](results/tune_e5small_jobbank_tech_titles_dev.json)); on the general
+sample it rises from 0.426 with plain RRF to 0.463. Scored once on the test
+benchmarks (hit@1, hit@5 in brackets):
+
+| Benchmark | BM25 | Hybrid, plain RRF | **Hybrid, `w = 0.8`** | Right only with BM25 / tuned hybrid, p |
+| --- | ---: | ---: | ---: | ---: |
+| All titles (2,000) | 0.419 (0.650) | 0.397 (0.672) | **0.431 (0.672)** | 69 / 93, p = 0.070 |
+| French-looking titles (601) | 0.469 (0.704) | 0.383 (0.694) | 0.456 (**0.707**) | |
+| English-looking titles (1,399) | 0.397 (0.627) | 0.403 (0.663) | **0.420** (0.658) | |
+| Tech titles (500) | 0.252 (0.494) | 0.282 (0.504) | 0.280 (**0.508**) | 6 / 20, p = 0.009 |
+
+([general](results/hybrid_w08_e5small_en_fr_jobbank_titles.json),
+[tech](results/hybrid_w08_e5small_en_fr_jobbank_tech_titles.json); McNemar:
+[general](results/compare_bm25_hybrid_w08_e5small_jobbank_titles.json),
+[tech](results/compare_bm25_hybrid_w08_e5small_jobbank_tech_titles.json))
+
+- **The tuned hybrid no longer loses to BM25 anywhere.** Plain RRF gave up
+  hit@1 on French titles (0.469 to 0.383); with BM25 weighted 0.8 the loss is
+  small (0.456), and the general set gains instead of losing (0.431 against
+  0.419), though that gain is not significant (p = 0.070).
+- **Tech titles keep the hybrid's gain** (0.252 to 0.280), now with a clearer
+  test (20 titles right only with the hybrid, 6 only with BM25, p = 0.009).
+- The weight was chosen once, on titles the test sets do not contain, and
+  both development samples agreed on it.
 
 ## Roadmap
 
