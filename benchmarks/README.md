@@ -8,10 +8,20 @@ October 2026 (222,348 postings with an employer title, 86,472 distinct titles).
 | --- | ---: | --- |
 | `jobbank_titles.csv` | 2,000 | all distinct employer titles (seed 0) |
 | `jobbank_tech_titles.csv` | 500 | titles whose majority code is one of the 15 tech unit groups (seed 0) |
+| `jobbank_titles_dev.csv` | 1,000 | all distinct employer titles not in the two files above (seed 1) |
+| `jobbank_tech_titles_dev.csv` | 300 | tech titles not in the two files above (seed 1) |
+
+The first two files are **test sets**: results in the main README are
+reported on them. The two `_dev` files are **development sets** for choosing
+settings, such as the hybrid's fusion weight. They share no title with the
+test sets, so a setting tuned on them is not tuned on the titles it is
+scored on.
 
 ```bash
 nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_titles.csv --sample 2000
 nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_tech_titles.csv --sample 500 --tech
+nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_titles_dev.csv --sample 1000 --seed 1   --exclude benchmarks/jobbank_titles.csv benchmarks/jobbank_tech_titles.csv
+nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_tech_titles_dev.csv --sample 300 --seed 1 --tech   --exclude benchmarks/jobbank_titles.csv benchmarks/jobbank_tech_titles.csv
 ```
 
 ## Columns
