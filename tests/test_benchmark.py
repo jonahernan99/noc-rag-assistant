@@ -76,6 +76,19 @@ def test_sampling_is_reproducible_and_sorted(noc_files):
     assert len(build_cases(counts, occupations, sample=100)) == 30
 
 
+def test_excluded_titles_are_dropped_before_sampling(noc_files):
+    occupations = load_noc(*noc_files)
+    counts = {(f"title {i:02d}", "21211"): 1 for i in range(30)}
+    test_set = build_cases(counts, occupations, sample=10, seed=0)
+    dev_set = build_cases(
+        counts, occupations, sample=10, seed=1, exclude=[case.title.upper() for case in test_set]
+    )
+    assert len(dev_set) == 10
+    assert not {case.title for case in dev_set} & {case.title for case in test_set}
+    rest = build_cases(counts, occupations, sample=None, exclude=[c.title for c in test_set])
+    assert len(rest) == 20
+
+
 def test_cases_round_trip_through_csv(tmp_path):
     cases = [Case("ml engineer", "21211", 4, 0.75, False), Case("cook", "63200", 1, 1.0, True)]
     path = tmp_path / "bench" / "cases.csv"

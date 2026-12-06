@@ -97,6 +97,14 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--sample", type=_positive_int, default=2000, help="Titles to sample")
     bench.add_argument("--seed", type=int, default=0, help="Sampling seed")
     bench.add_argument("--tech", action="store_true", help="Only tech occupations")
+    bench.add_argument(
+        "--exclude",
+        type=Path,
+        nargs="+",
+        default=[],
+        metavar="BENCHMARK",
+        help="Leave out the titles of these benchmark CSVs (to draw a separate tuning sample)",
+    )
 
     score = commands.add_parser("evaluate", help="Score retrieval on a benchmark")
     score.add_argument("--benchmark", type=Path, required=True, help="Benchmark CSV")
@@ -225,6 +233,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
         for example in occupation.examples
     ]
     counts = read_jobbank(files)
+    excluded = [case.title for path in args.exclude for case in read_cases(path)]
     cases = build_cases(
         counts,
         by_language["en"],
@@ -232,10 +241,13 @@ def _run_benchmark(args: argparse.Namespace) -> int:
         seed=args.seed,
         codes=TECH_CODES if args.tech else None,
         examples=examples,
+        exclude=excluded,
     )
     write_cases(cases, args.out)
     titles = len({title for title, _ in counts})
     print(f"Read {sum(counts.values()):,} postings with {titles:,} distinct employer titles")
+    if excluded:
+        print(f"Left out {len(set(excluded)):,} titles of {len(args.exclude)} other benchmarks")
     print(f"Wrote {len(cases):,} cases to {args.out}")
     return EXIT_OK
 

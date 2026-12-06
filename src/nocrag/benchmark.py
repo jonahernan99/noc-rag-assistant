@@ -100,6 +100,7 @@ def build_cases(
     seed: int = 0,
     codes: frozenset[str] | None = None,
     examples: Iterable[str] | None = None,
+    exclude: Iterable[str] = (),
 ) -> list[Case]:
     """One case per distinct title, labelled with its majority code; optionally sampled.
 
@@ -108,7 +109,9 @@ def build_cases(
     Sampling is uniform over the remaining distinct titles and reproducible for
     a given ``seed``; cases are returned sorted by title. ``examples`` are the
     NOC example titles that mark easy cases (default: those of ``occupations``;
-    pass both languages' examples for French titles).
+    pass both languages' examples for French titles). Titles in ``exclude``
+    (for example those of another benchmark) are dropped before sampling, so a
+    development sample can be drawn that shares no title with a test set.
     """
     by_title: dict[str, Counter[str]] = defaultdict(Counter)
     for (title, code), count in counts.items():
@@ -116,10 +119,13 @@ def build_cases(
     if examples is None:
         examples = (e for o in occupations.values() for e in o.examples)
     examples = {normalize_title(e) for e in examples}
+    excluded = {normalize_title(title) for title in exclude}
 
     cases = []
     for title in sorted(by_title):
         title_codes = by_title[title]
+        if title in excluded:
+            continue
         code, top = min(title_codes.items(), key=lambda item: (-item[1], item[0]))
         if code not in occupations or (codes is not None and code not in codes):
             continue

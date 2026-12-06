@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from nocrag import cli, noc
+from nocrag.benchmark import read_cases
 from nocrag.cli import EXIT_ERROR, EXIT_OK, main
 
 
@@ -101,6 +102,11 @@ def test_benchmark_then_evaluate(data_dir, tmp_path, capsys):
     tech = tmp_path / "tech.csv"
     assert main([*args[:-1], str(tech), "--tech"]) == EXIT_OK
     assert "Wrote 2 cases" in capsys.readouterr().out
+
+    dev = tmp_path / "dev.csv"
+    assert main([*args[:-1], str(dev), "--seed", "1", "--exclude", str(tech)]) == EXIT_OK
+    assert "Left out 2 titles of 1 other benchmarks" in capsys.readouterr().out
+    assert [case.title for case in read_cases(dev)] == ["kitchen helper"]
 
     report = tmp_path / "scores.json"
     code = main(
