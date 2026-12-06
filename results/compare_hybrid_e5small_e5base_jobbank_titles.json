@@ -1,0 +1,19 @@
+{
+  "benchmark": "benchmarks/jobbank_titles.csv",
+  "baseline": "hybrid",
+  "candidate": "hybrid",
+  "model": "intfloat/multilingual-e5-small",
+  "bm25_weight": 0.8,
+  "candidate_model": "intfloat/multilingual-e5-base",
+  "candidate_bm25_weight": 0.9,
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "cases": 2000,
+  "baseline_hit_at_1": 0.431,
+  "candidate_hit_at_1": 0.443,
+  "only_baseline": 57,
+  "only_candidate": 81,
+  "p_value": 0.04984808080916123
+}

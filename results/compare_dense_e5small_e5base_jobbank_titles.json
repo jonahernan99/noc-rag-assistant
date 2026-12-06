@@ -1,0 +1,17 @@
+{
+  "benchmark": "benchmarks/jobbank_titles.csv",
+  "baseline": "dense",
+  "candidate": "dense",
+  "model": "intfloat/multilingual-e5-small",
+  "candidate_model": "intfloat/multilingual-e5-base",
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "cases": 2000,
+  "baseline_hit_at_1": 0.3135,
+  "candidate_hit_at_1": 0.323,
+  "only_baseline": 164,
+  "only_candidate": 183,
+  "p_value": 0.33390691440109954
+}
