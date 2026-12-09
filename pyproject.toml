@@ -16,7 +16,8 @@ dependencies = []
 
 [project.optional-dependencies]
 embeddings = ["numpy>=1.24", "sentence-transformers>=3.0"]
-dev = ["numpy>=1.24", "pytest>=8.0", "pytest-cov>=5.0", "ruff>=0.6"]
+answers = ["anthropic>=2.19"]
+dev = ["anthropic>=2.19", "numpy>=1.24", "pytest>=8.0", "pytest-cov>=5.0", "ruff>=0.6"]
 
 [project.scripts]
 nocrag = "nocrag.cli:main"

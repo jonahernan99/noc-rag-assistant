@@ -1,10 +1,12 @@
-"""The ``nocrag`` commands: download, search, benchmark, evaluate, compare and tune.
+"""The ``nocrag`` commands: download, search, benchmark, evaluate, compare, tune and ask.
 
 ``search`` and ``evaluate`` take ``--retriever bm25|dense|hybrid``. BM25 needs
 nothing beyond the standard library; dense and hybrid load an embedding model
 (the ``embeddings`` extra) and cache passage embeddings under the data folder.
 ``--bm25-weight`` sets how much the hybrid trusts BM25 against embeddings;
-``tune`` chooses it on a development benchmark.
+``tune`` chooses it on a development benchmark. ``ask`` sends the retrieved
+passages to Claude (the ``answers`` extra) and prints an answer with citations;
+``--dry-run`` prints the request without calling the API.
 """
 
 from __future__ import annotations
@@ -15,8 +17,9 @@ import sys
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
-from nocrag import noc
+from nocrag import answer, noc
 from nocrag.benchmark import TECH_CODES, build_cases, read_cases, read_jobbank, write_cases
 from nocrag.bm25 import BM25Index
 from nocrag.chunks import Chunk, build_chunks
@@ -158,6 +161,30 @@ def build_parser() -> argparse.ArgumentParser:
     tune.add_argument("--out", type=Path, help="Write the scores per weight as JSON")
     _add_languages(tune, "NOC languages to index")
     _add_retriever(tune, choose=False)
+
+    ask = commands.add_parser(
+        "ask", help="Answer a question from NOC passages, with citations (calls the Claude API)"
+    )
+    ask.add_argument("question", help="A question about occupations, in quotes")
+    ask.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
+    ask.add_argument(
+        "-k", type=_positive_int, default=3, help="Occupations whose passages Claude reads"
+    )
+    ask.add_argument(
+        "--claude-model", default=answer.MODEL, help=f"Claude model (default: {answer.MODEL})"
+    )
+    ask.add_argument(
+        "--effort",
+        choices=answer.EFFORTS,
+        default=answer.DEFAULT_EFFORT,
+        help=f"How much Claude reasons before answering (default: {answer.DEFAULT_EFFORT})",
+    )
+    ask.add_argument(
+        "--dry-run", action="store_true", help="Print the API request instead of sending it"
+    )
+    ask.add_argument("--json", action="store_true", help="Print JSON instead of text")
+    _add_languages(ask, "NOC languages to index")
+    _add_retriever(ask)
     return parser
 
 
@@ -418,6 +445,88 @@ def _run_tune(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+class ClaudeError(RuntimeError):
+    """The Claude API could not be reached or refused the request."""
+
+
+def ask_claude(request: dict[str, Any]) -> Any:
+    """Send one request to the Claude API.
+
+    Credentials come from the environment: an ``ant auth login`` profile or
+    ``ANTHROPIC_API_KEY``. The SDK already retries rate limits and server
+    errors, so a failure here is final.
+    """
+    try:
+        import anthropic
+    except ImportError as exc:
+        raise ImportError(
+            'nocrag ask needs the "answers" extra: pip install -e ".[answers]"'
+        ) from exc
+    try:
+        return anthropic.Anthropic().beta.messages.create(**request)
+    except anthropic.AuthenticationError as exc:
+        raise ClaudeError(
+            "the Claude API rejected the credentials; sign in with `ant auth login` "
+            "or set ANTHROPIC_API_KEY"
+        ) from exc
+    except anthropic.APIStatusError as exc:
+        raise ClaudeError(f"the Claude API returned {exc.status_code}: {exc.message}") from exc
+    except anthropic.APIConnectionError as exc:
+        raise ClaudeError("could not reach the Claude API; check the connection") from exc
+    except anthropic.AnthropicError as exc:
+        raise ClaudeError(str(exc)) from exc
+    except TypeError as exc:
+        # With no credentials at all the SDK raises TypeError while building headers.
+        if "authentication" not in str(exc):
+            raise
+        raise ClaudeError(
+            "no Claude API credentials found; sign in with `ant auth login` "
+            "or set ANTHROPIC_API_KEY"
+        ) from exc
+
+
+def _run_ask(args: argparse.Namespace) -> int:
+    _, chunks = load_passages(args.data, args.languages)
+    ranked = make_searcher(args, chunks, [args.question])(args.question, args.k)
+    passages = answer.context_passages(ranked, chunks)
+    request = answer.build_request(
+        args.question, passages, model=args.claude_model, effort=args.effort
+    )
+    if args.dry_run:
+        print(json.dumps(request, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    reply = answer.parse_answer(ask_claude(request))
+    if reply.stop_reason == "refusal":
+        print("error: Claude declined to answer this question.", file=sys.stderr)
+        return EXIT_ERROR
+    problems = answer.citation_problems(reply, passages)
+    if args.json:
+        result = {
+            "question": args.question,
+            "model": reply.model,
+            "stop_reason": reply.stop_reason,
+            "answer": reply.text,
+            "coverage": round(reply.coverage, 4),
+            "passages": [answer.source_id(chunk) for chunk in passages],
+            "citations": [
+                asdict(citation) for segment in reply.segments for citation in segment.citations
+            ],
+            "problems": problems,
+        }
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(answer.render(reply))
+        print(
+            f"\n{reply.coverage:.0%} of the answer is cited; "
+            f"{len(passages)} passages from {len(ranked)} occupations, {reply.model}."
+        )
+    if reply.stop_reason == "max_tokens":
+        print("warning: the answer was cut off at the token limit.", file=sys.stderr)
+    for problem in problems:
+        print(f"warning: {problem}", file=sys.stderr)
+    return EXIT_ERROR if problems else EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handlers = {
@@ -427,9 +536,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "evaluate": _run_evaluate,
         "compare": _run_compare,
         "tune": _run_tune,
+        "ask": _run_ask,
     }
     try:
         return handlers[args.command](args)
-    except (OSError, ValueError, ImportError) as exc:
+    except (OSError, ValueError, ImportError, ClaudeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR

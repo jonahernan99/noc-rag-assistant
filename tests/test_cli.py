@@ -1,6 +1,8 @@
 import json
 import shutil
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -290,3 +292,104 @@ def test_compare_two_models_or_weights(data_dir, fake_model, tmp_path, capsys):
     assert "(baseline)" in capsys.readouterr().out
     saved = json.loads(report.read_text(encoding="utf-8"))
     assert "candidate_model" not in saved and "candidate_bm25_weight" not in saved
+
+
+ASK = ["ask", "What do software programmers need to study?", "-k", "1", "--languages", "en"]
+
+
+def _reply(cited_source="noc-2021/21232/requirements/en", stop_reason="end_turn"):
+    citation = SimpleNamespace(
+        type="search_result_location",
+        source=cited_source,
+        title="NOC 21232 Software developers and programmers: Employment requirements",
+        cited_text="A bachelor's degree in computer science is usually required.",
+    )
+    return SimpleNamespace(
+        model="claude-opus-5-5",
+        stop_reason=stop_reason,
+        content=[
+            SimpleNamespace(type="text", text="They usually need ", citations=None),
+            SimpleNamespace(
+                type="text", text="a bachelor's degree in computer science.", citations=[citation]
+            ),
+        ],
+    )
+
+
+@pytest.fixture
+def fake_claude(monkeypatch):
+    """Replace the API call; the list collects the requests and the reply can be swapped."""
+    sent = []
+    state = {"reply": _reply()}
+
+    def ask_claude(request):
+        sent.append(request)
+        return state["reply"]
+
+    monkeypatch.setattr(cli, "ask_claude", ask_claude)
+    return sent, state
+
+
+def test_ask_dry_run_prints_the_request_without_calling_the_api(data_dir, fake_claude, capsys):
+    assert main([*ASK, "--data", str(data_dir), "--dry-run"]) == EXIT_OK
+    request = json.loads(capsys.readouterr().out)
+    assert fake_claude[0] == []
+    *results, question = request["messages"][0]["content"]
+    assert [block["source"] for block in results] == [
+        "noc-2021/21232/overview/en",
+        "noc-2021/21232/duties/en",
+        "noc-2021/21232/requirements/en",
+    ]
+    assert question["text"] == "What do software programmers need to study?"
+
+
+def test_ask_prints_the_cited_answer(data_dir, fake_claude, capsys):
+    args = [*ASK, "--data", str(data_dir), "--effort", "medium"]
+    assert main(args) == EXIT_OK
+    out = capsys.readouterr().out
+    assert out.startswith("They usually need a bachelor's degree in computer science.[1]\n")
+    assert "[1] NOC 21232 Software developers and programmers: Employment requirements" in out
+    assert "70% of the answer is cited; 3 passages from 1 occupations, claude-opus-5-5." in out
+    (request,) = fake_claude[0]
+    assert request["output_config"] == {"effort": "medium"}
+
+
+def test_ask_json_output(data_dir, fake_claude, capsys):
+    assert main([*ASK, "--data", str(data_dir), "--json"]) == EXIT_OK
+    result = json.loads(capsys.readouterr().out)
+    assert result["answer"] == "They usually need a bachelor's degree in computer science."
+    assert result["citations"][0]["source"] == "noc-2021/21232/requirements/en"
+    assert result["problems"] == [] and result["coverage"] == 0.7
+
+
+def test_ask_fails_when_a_citation_cannot_be_traced(data_dir, fake_claude, capsys):
+    fake_claude[1]["reply"] = _reply(cited_source="noc-2021/99999/duties/en")
+    assert main([*ASK, "--data", str(data_dir)]) == EXIT_ERROR
+    assert "99999/duties/en was not among the passages sent" in capsys.readouterr().err
+
+
+def test_ask_reports_a_refusal(data_dir, fake_claude, capsys):
+    fake_claude[1]["reply"] = _reply(stop_reason="refusal")
+    assert main([*ASK, "--data", str(data_dir)]) == EXIT_ERROR
+    assert "declined to answer" in capsys.readouterr().err
+
+
+def test_ask_without_credentials_says_how_to_sign_in(data_dir, monkeypatch, capsys):
+    anthropic = pytest.importorskip("anthropic")
+
+    class NoCredentials:
+        def __init__(self):
+            self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
+
+        def create(self, **request):
+            raise TypeError('"Could not resolve authentication method. Expected one of api_key"')
+
+    monkeypatch.setattr(anthropic, "Anthropic", NoCredentials)
+    assert main([*ASK, "--data", str(data_dir)]) == EXIT_ERROR
+    assert "ant auth login" in capsys.readouterr().err
+
+
+def test_ask_without_the_anthropic_package_explains_the_extra(data_dir, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "anthropic", None)
+    assert main([*ASK, "--data", str(data_dir)]) == EXIT_ERROR
+    assert '"answers" extra' in capsys.readouterr().err
