@@ -12,8 +12,9 @@ official National Occupational Classification (NOC) 2021.**
 > hit@1 from 0.279 to 0.419, and from 0.038 to 0.469 on French titles. Adding
 > multilingual embeddings in a hybrid, with the fusion weight tuned on separate
 > titles, beats keyword search overall (0.419 to 0.443) and on tech titles
-> (0.252 to 0.296), both differences tested on paired cases. Next: cited
-> answers.
+> (0.252 to 0.296), both differences tested on paired cases. `nocrag ask` now
+> sends the retrieved passages to Claude and returns an answer whose citations
+> are checked against them. Next: measuring how faithful those answers are.
 
 The NOC describes all 516 occupation groups used in Canada's labour statistics,
 immigration programs and job postings: what each occupation does, what it
@@ -59,6 +60,24 @@ which is why it ranks first. A French query is answered from the French text
 of the same unit groups. `--json` prints the full cited passages, and
 `--languages en` limits the index to English.
 
+### Cited answers
+
+`nocrag ask` retrieves the best occupations for a question and has Claude
+answer from their NOC passages only. It needs the `answers` extra and Claude
+API credentials (`ant auth login`, or `ANTHROPIC_API_KEY`):
+
+```bash
+pip install -e ".[answers]"
+nocrag ask "What education does a data scientist need?" --dry-run   # the request, no API call
+nocrag ask "What education does a data scientist need?" --retriever hybrid
+```
+
+The answer comes back with a numbered marker after each cited part, then the
+sources with the exact sentences cited, and the share of the answer that
+carries a citation. `--json` gives the same as data, `-k` sets how many
+occupations Claude reads (default 3) and `--effort` how much it reasons
+(default `low`: the answers are short and the passages are given).
+
 ## How it works
 
 1. **Read the classification** (`nocrag.noc`). Statistics Canada publishes the
@@ -90,6 +109,17 @@ of the same unit groups. `--json` prints the full cited passages, and
    rankings with reciprocal rank fusion (RRF), which uses ranks only, so the
    two kinds of scores need no calibration. The RRF constant is the
    published default (60), not tuned on the benchmark.
+5. **Answer with citations** (`nocrag.answer`). Every passage of the top
+   occupations, not only the one that matched, goes to Claude as a
+   [search result](https://platform.claude.com/docs/en/build-with-claude/search-results)
+   block: a question about education can match an occupation through its
+   overview while the answer sits in its requirements. Passages are split into
+   one block per sentence, the smallest unit a citation can point to, so a
+   citation names the duty or requirement it relies on. The API attaches the
+   citations; the command still checks that each one names a passage that was
+   sent and contains the cited text, and exits with an error if one does not.
+   The system prompt asks Claude to say so when the passages do not answer the
+   question rather than fill the gap from general knowledge.
 
 ## Measuring retrieval on real job titles
 
@@ -294,8 +324,10 @@ titles; results: [dense](results/dense_e5base_en_fr_jobbank_titles.json),
 - [x] Semantic retrieval with sentence embeddings, and a hybrid of both
 - [x] Paired comparison of two retrievers (`nocrag compare`)
 - [x] Larger embedding model and a fusion weight tuned on a separate sample
-- [ ] Answers generated from retrieved passages, with citations and a
-      faithfulness check
+- [x] Answers generated from retrieved passages, with citations checked
+      against the passages sent (`nocrag ask`)
+- [ ] Faithfulness measured on a set of questions: is each cited claim
+      supported by the sentence it cites?
 - [ ] HTTP API (FastAPI) and Docker image
 
 ## Development
@@ -306,8 +338,9 @@ ruff check . && ruff format --check .
 pytest --cov=nocrag
 ```
 
-Tests use small CSV files in the real format and a deterministic stand-in for
-the embedding model, so they run without downloading anything.
+Tests use small CSV files in the real format, a deterministic stand-in for
+the embedding model and hand-built replies in the shape of the Claude API's,
+so they run without downloading anything or calling the API.
 
 ## Data source and license
 
