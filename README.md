@@ -78,6 +78,24 @@ carries a citation. `--json` gives the same as data, `-k` sets how many
 occupations Claude reads (default 3) and `--effort` how much it reasons
 (default `low`: the answers are short and the passages are given).
 
+Three occupations are sent because the right one is often not first. On 30
+hand-written questions with the occupation that answers each
+([benchmarks/questions.csv](benchmarks/questions.csv)), it is in the context
+this often (`nocrag context`):
+
+| Retriever | k = 1 | k = 3 (sent by `ask`) | k = 5 |
+|---|---:|---:|---:|
+| BM25 | 24/30 | **30/30** | 30/30 |
+| Hybrid, E5 base, BM25 weight 0.9 | 24/30 | **30/30** | 30/30 |
+| Dense, E5 small | 19/30 | 27/30 | 28/30 |
+
+At k = 1 the misses are neighbours: industrial electricians for an electrician
+apprenticeship question, chefs for cooks, web developers for software
+developers. Sending three occupations covers them, and Claude reads the
+passages to tell them apart. The questions name the occupation, which makes
+them easier than real job titles; the benchmark below measures that harder
+case.
+
 ## How it works
 
 1. **Read the classification** (`nocrag.noc`). Statistics Canada publishes the

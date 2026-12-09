@@ -56,6 +56,18 @@ example titles in English or French.
 - **Uniform over titles.** Each distinct title counts once, however many
   postings use it, so rare and messy titles weigh as much as common ones.
 
+## Questions for cited answers
+
+`questions.csv` holds 30 questions written by hand for `nocrag ask` (25 in
+English, 5 in French), each with the unit group and the section (overview,
+duties or requirements) that answers it, checked against the NOC text.
+Questions avoid occupations the NOC splits ambiguously: a "social worker" is
+41300 and a "community service worker" 42201, so only the second is asked.
+`nocrag context --questions benchmarks/questions.csv` measures how often the
+labelled occupation is among those `ask` sends. The set is small and the
+questions name the occupation, so it checks retrieval for answering, not the
+messy wording of real titles that the benchmark above covers.
+
 Contains information licensed under the
 [Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada).
 Source: [Job Postings Advertised on Canada's National Job Bank Website](https://open.canada.ca/data/en/dataset/ea639e28-c0fc-48bf-b5dd-b8899bd43072),
