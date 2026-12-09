@@ -374,6 +374,26 @@ def test_ask_reports_a_refusal(data_dir, fake_claude, capsys):
     assert "declined to answer" in capsys.readouterr().err
 
 
+def test_context_reports_recall_at_each_k_and_the_misses(data_dir, tmp_path, capsys):
+    questions = tmp_path / "questions.csv"
+    questions.write_text(
+        "question,code,section,language\n"
+        "What do machine learning engineers do?,21211,duties,en\n"
+        "What do kitchen helpers do?,21232,duties,en\n",
+        encoding="utf-8",
+    )
+    report = tmp_path / "context.json"
+    args = ["context", "--questions", str(questions), "--data", str(data_dir), "-k", "2"]
+    assert main([*args, "--out", str(report)]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "Context recall over 2 questions, bm25:" in out
+    assert "  k=2: 0.500 (1/2)  <- sent by ask" in out
+    assert "What do kitchen helpers do?  expected 21232, got 65201" in out
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert saved["recall"] == {"1": 0.5, "2": 0.5, "5": 0.5} and saved["k"] == 2
+    assert saved["misses"][0]["code"] == "21232"
+
+
 def test_ask_without_credentials_says_how_to_sign_in(data_dir, monkeypatch, capsys):
     anthropic = pytest.importorskip("anthropic")
 

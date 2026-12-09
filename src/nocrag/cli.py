@@ -24,6 +24,7 @@ from nocrag.benchmark import TECH_CODES, build_cases, read_cases, read_jobbank, 
 from nocrag.bm25 import BM25Index
 from nocrag.chunks import Chunk, build_chunks
 from nocrag.evaluate import as_dict, codes, compare, evaluate
+from nocrag.questions import context_recall, read_questions
 from nocrag.retrievers import RRF_K, Searcher, hybrid_searcher, index_searcher
 from nocrag.tuning import DEFAULT_BM25_WEIGHT, tune_bm25_weight
 
@@ -185,6 +186,18 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--json", action="store_true", help="Print JSON instead of text")
     _add_languages(ask, "NOC languages to index")
     _add_retriever(ask)
+
+    context = commands.add_parser(
+        "context", help="Measure how often a question's occupation reaches Claude in ask"
+    )
+    context.add_argument("--questions", type=Path, required=True, help="Questions CSV")
+    context.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
+    context.add_argument(
+        "-k", type=_positive_int, default=3, help="Occupations sent to Claude (default: 3, as ask)"
+    )
+    context.add_argument("--out", type=Path, help="Write the recall and misses as JSON")
+    _add_languages(context, "NOC languages to index")
+    _add_retriever(context)
     return parser
 
 
@@ -527,6 +540,38 @@ def _run_ask(args: argparse.Namespace) -> int:
     return EXIT_ERROR if problems else EXIT_OK
 
 
+def _run_context(args: argparse.Namespace) -> int:
+    questions = read_questions(args.questions)
+    if not questions:
+        raise ValueError(f"No questions in {args.questions}")
+    languages = list(dict.fromkeys(args.languages))
+    _, chunks = load_passages(args.data, languages)
+    search = make_searcher(args, chunks, [question.text for question in questions])
+    results = {k: context_recall(questions, search, k) for k in sorted({1, args.k, 5})}
+    label = _label(args, args.retriever)
+    print(f"Context recall over {len(questions)} questions, {label}:")
+    for k, result in results.items():
+        mark = "  <- sent by ask" if k == args.k else ""
+        print(f"  k={k}: {result.recall:.3f} ({result.found}/{result.questions}){mark}")
+    misses = results[args.k].misses
+    if misses:
+        print(f"Missed at k={args.k}:")
+    for miss in misses:
+        print(f"  {miss.question}  expected {miss.code}, got {' '.join(miss.retrieved)}")
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        report = {
+            "questions": args.questions.as_posix(),
+            "retriever": label,
+            "languages": languages,
+            "recall": {str(k): round(result.recall, 4) for k, result in results.items()},
+            "k": args.k,
+            "misses": [asdict(miss) for miss in misses],
+        }
+        args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", "utf-8")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handlers = {
@@ -537,6 +582,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "compare": _run_compare,
         "tune": _run_tune,
         "ask": _run_ask,
+        "context": _run_context,
     }
     try:
         return handlers[args.command](args)

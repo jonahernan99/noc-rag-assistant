@@ -1,0 +1,43 @@
+{
+  "questions": "benchmarks/questions.csv",
+  "retriever": "dense multilingual-e5-small",
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "recall": {
+    "1": 0.6333,
+    "3": 0.9,
+    "5": 0.9333
+  },
+  "k": 3,
+  "misses": [
+    {
+      "question": "What does a hospital orderly do?",
+      "code": "33102",
+      "retrieved": [
+        "31302",
+        "62020",
+        "31102"
+      ]
+    },
+    {
+      "question": "How do I become a car mechanic?",
+      "code": "72410",
+      "retrieved": [
+        "94200",
+        "43109",
+        "92020"
+      ]
+    },
+    {
+      "question": "What do you need to teach high school?",
+      "code": "41220",
+      "retrieved": [
+        "65211",
+        "65109",
+        "41221"
+      ]
+    }
+  ]
+}

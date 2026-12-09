@@ -1,0 +1,15 @@
+{
+  "questions": "benchmarks/questions.csv",
+  "retriever": "hybrid multilingual-e5-base w=0.9",
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "recall": {
+    "1": 0.8,
+    "3": 1.0,
+    "5": 1.0
+  },
+  "k": 3,
+  "misses": []
+}
