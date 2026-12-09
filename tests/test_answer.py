@@ -1,9 +1,16 @@
+from types import SimpleNamespace
+
 import pytest
 
 from nocrag.answer import (
     FALLBACK_BETA,
+    Answer,
+    Segment,
     build_request,
+    citation_problems,
     context_passages,
+    parse_answer,
+    render,
     search_result_blocks,
     sentences,
     source_id,
@@ -110,3 +117,100 @@ def test_build_request_only_asks_for_a_fallback_where_the_model_supports_it():
 def test_build_request_rejects_bad_input(question, passages, effort):
     with pytest.raises(ValueError):
         build_request(question, passages, effort=effort)
+
+
+def _citation(chunk, text):
+    return SimpleNamespace(
+        type="search_result_location",
+        source=source_id(chunk),
+        title=f"NOC {chunk.code} {chunk.title}",
+        cited_text=text,
+        search_result_index=0,
+        start_block_index=0,
+        end_block_index=1,
+    )
+
+
+def _response(*blocks, stop_reason="end_turn"):
+    return SimpleNamespace(content=list(blocks), stop_reason=stop_reason, model="claude-opus-5-5")
+
+
+def _text(text, *citations):
+    return SimpleNamespace(type="text", text=text, citations=list(citations) or None)
+
+
+RESPONSE = _response(
+    SimpleNamespace(type="thinking", thinking="", signature="x"),
+    _text("Programmers "),
+    _text(
+        "write, modify and test code",
+        _citation(DUTIES, "Write, modify and test computer code."),
+    ),
+    _text(", and they usually need "),
+    _text(
+        "a bachelor's degree in computer science.",
+        _citation(REQUIREMENTS, "A bachelor's degree in computer science is usually required."),
+    ),
+)
+
+
+def test_parse_answer_keeps_each_run_with_its_citations():
+    answer = parse_answer(RESPONSE)
+    assert answer.text == (
+        "Programmers write, modify and test code, and they usually need "
+        "a bachelor's degree in computer science."
+    )
+    assert [len(segment.citations) for segment in answer.segments] == [0, 1, 0, 1]
+    assert answer.sources == [source_id(DUTIES), source_id(REQUIREMENTS)]
+    assert (answer.stop_reason, answer.model) == ("end_turn", "claude-opus-5-5")
+
+
+def test_coverage_is_the_share_of_cited_characters():
+    cited = Segment("efgh", (_citation(DUTIES, "x"),))
+    answer = Answer((Segment("ab cd"), cited), "end_turn", "m")
+    assert answer.coverage == pytest.approx(4 / 8)
+    assert Answer((), "end_turn", "m").coverage == 0.0
+
+
+def test_citation_problems_accepts_citations_into_the_passages_sent():
+    answer = parse_answer(RESPONSE)
+    assert citation_problems(answer, [OVERVIEW, DUTIES, REQUIREMENTS]) == []
+    # The API joins the cited sentences without a space.
+    joined = _citation(
+        DUTIES, "Write, modify and test computer code.Prepare reports, e.g., test results."
+    )
+    joined_answer = parse_answer(_response(_text("Both.", joined)))
+    assert citation_problems(joined_answer, [DUTIES]) == []
+
+
+def test_citation_problems_flags_untraceable_citations():
+    answer = parse_answer(
+        _response(
+            _text("Wrong passage.", _citation(OTHER, "Data scientists.")),
+            _text("Wrong text.", _citation(DUTIES, "Manage teams.")),
+        )
+    )
+    assert citation_problems(answer, [DUTIES]) == [
+        "noc-2021/21211/overview/en was not among the passages sent",
+        "noc-2021/21232/duties/en does not contain the cited text",
+    ]
+
+
+def test_render_numbers_sources_and_quotes_the_cited_sentences():
+    assert render(parse_answer(RESPONSE)) == "\n".join(
+        [
+            "Programmers write, modify and test code[1], and they usually need "
+            "a bachelor's degree in computer science.[2]",
+            "",
+            "Sources:",
+            "[1] NOC 21232 Software developers and programmers (noc-2021/21232/duties/en)",
+            '    "Write, modify and test computer code."',
+            "[2] NOC 21232 Software developers and programmers (noc-2021/21232/requirements/en)",
+            '    "A bachelor\'s degree in computer science is usually required."',
+        ]
+    )
+
+
+def test_render_without_citations_is_the_plain_text():
+    answer = parse_answer(_response(_text("  The passages do not say.  ")))
+    assert render(answer) == "The passages do not say."

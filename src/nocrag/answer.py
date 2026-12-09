@@ -12,13 +12,15 @@ at whole blocks, so sentences let it name the duty or requirement it relies
 on instead of a whole section.
 
 Nothing in this module calls the API: ``build_request`` returns the arguments
-for ``client.beta.messages.create`` and the CLI sends them.
+for ``client.beta.messages.create``, the CLI sends them, and ``parse_answer``
+reads the response into text runs with the passages each one cites.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from nocrag.bm25 import OccupationHit
@@ -145,3 +147,115 @@ def build_request(
         request["betas"] = [FALLBACK_BETA]
         request["fallbacks"] = "default"
     return request
+
+
+@dataclass(frozen=True)
+class Citation:
+    """A span of a passage that part of the answer relies on."""
+
+    source: str
+    title: str
+    cited_text: str
+
+
+@dataclass(frozen=True)
+class Segment:
+    """A run of answer text and the citations attached to it (none if uncited)."""
+
+    text: str
+    citations: tuple[Citation, ...] = ()
+
+
+@dataclass(frozen=True)
+class Answer:
+    segments: tuple[Segment, ...]
+    stop_reason: str
+    model: str
+
+    @property
+    def text(self) -> str:
+        return "".join(segment.text for segment in self.segments)
+
+    @property
+    def sources(self) -> list[str]:
+        """Cited passage identifiers, in order of first citation."""
+        return list(
+            dict.fromkeys(
+                citation.source for segment in self.segments for citation in segment.citations
+            )
+        )
+
+    @property
+    def coverage(self) -> float:
+        """Share of the answer's non-space characters that carry a citation.
+
+        Uncited text is not wrong by itself (linking words, a closing remark),
+        but a low share means the answer leans on something other than the
+        passages.
+        """
+        total = sum(len("".join(segment.text.split())) for segment in self.segments)
+        cited = sum(
+            len("".join(segment.text.split())) for segment in self.segments if segment.citations
+        )
+        return cited / total if total else 0.0
+
+
+def parse_answer(response: Any) -> Answer:
+    """Read a Messages API response: text blocks and their search-result citations.
+
+    Thinking and fallback blocks are skipped. The response is read by
+    attribute, so SDK objects and test doubles both work.
+    """
+    segments = []
+    for block in response.content:
+        if block.type != "text":
+            continue
+        citations = tuple(
+            Citation(citation.source, citation.title or "", citation.cited_text)
+            for citation in (getattr(block, "citations", None) or [])
+            if citation.type == "search_result_location"
+        )
+        segments.append(Segment(block.text, citations))
+    return Answer(tuple(segments), response.stop_reason, response.model)
+
+
+def citation_problems(answer: Answer, passages: Sequence[Chunk]) -> list[str]:
+    """Citations that do not point into the passages sent with the question.
+
+    The API builds citations from the request, so this should come back empty;
+    it is checked anyway, because an answer whose citations cannot be traced
+    to a passage should not be shown as cited.
+    """
+    # Whitespace is ignored: the API joins the cited sentences without a separator.
+    texts = {source_id(chunk): "".join(chunk.text.split()) for chunk in passages}
+    problems = []
+    for segment in answer.segments:
+        for citation in segment.citations:
+            if citation.source not in texts:
+                problems.append(f"{citation.source} was not among the passages sent")
+            elif "".join(citation.cited_text.split()) not in texts[citation.source]:
+                problems.append(f"{citation.source} does not contain the cited text")
+    return problems
+
+
+def render(answer: Answer) -> str:
+    """The answer with a numbered marker after each cited run, then the cited sentences."""
+    numbers = {source: n for n, source in enumerate(answer.sources, start=1)}
+    body = "".join(
+        segment.text
+        + "".join(f"[{numbers[s]}]" for s in dict.fromkeys(c.source for c in segment.citations))
+        for segment in answer.segments
+    ).strip()
+    if not numbers:
+        return body
+    quoted: dict[str, tuple[str, list[str]]] = {}
+    for segment in answer.segments:
+        for citation in segment.citations:
+            title, texts = quoted.setdefault(citation.source, (citation.title, []))
+            if citation.cited_text not in texts:
+                texts.append(citation.cited_text)
+    lines = [body, "", "Sources:"]
+    for source, (title, texts) in quoted.items():
+        lines.append(f"[{numbers[source]}] {title} ({source})")
+        lines.extend(f'    "{text.strip()}"' for text in texts)
+    return "\n".join(lines)
