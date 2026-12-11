@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from nocrag.bm25 import OccupationHit
@@ -236,6 +236,24 @@ def citation_problems(answer: Answer, passages: Sequence[Chunk]) -> list[str]:
             elif "".join(citation.cited_text.split()) not in texts[citation.source]:
                 problems.append(f"{citation.source} does not contain the cited text")
     return problems
+
+
+def as_json(
+    question: str, answer: Answer, passages: Sequence[Chunk], problems: Sequence[str]
+) -> dict[str, Any]:
+    """The answer as data, as ``ask --json`` and the API return it."""
+    return {
+        "question": question,
+        "model": answer.model,
+        "stop_reason": answer.stop_reason,
+        "answer": answer.text,
+        "coverage": round(answer.coverage, 4),
+        "passages": [source_id(chunk) for chunk in passages],
+        "citations": [
+            asdict(citation) for segment in answer.segments for citation in segment.citations
+        ],
+        "problems": list(problems),
+    }
 
 
 def render(answer: Answer) -> str:

@@ -21,7 +21,7 @@ from typing import Any
 
 from nocrag import answer, noc
 from nocrag.benchmark import TECH_CODES, build_cases, read_cases, read_jobbank, write_cases
-from nocrag.bm25 import BM25Index
+from nocrag.bm25 import BM25Index, OccupationHit
 from nocrag.chunks import Chunk, build_chunks
 from nocrag.evaluate import as_dict, codes, compare, evaluate
 from nocrag.questions import context_recall, read_questions
@@ -276,23 +276,29 @@ def _run_download(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def search_results(
+    ranked: Sequence[OccupationHit], occupations: dict[str, noc.Occupation]
+) -> list[dict[str, Any]]:
+    """Ranked occupations with the passage to cite, as ``search --json`` and the API return them."""
+    return [
+        {
+            "code": hit.code,
+            "title": hit.title,
+            "teer": occupations[hit.code].teer,
+            "score": round(hit.score, 4),
+            "section": hit.best.section,
+            "language": hit.best.language,
+            "passage": hit.best.text,
+        }
+        for hit in ranked
+    ]
+
+
 def _run_search(args: argparse.Namespace) -> int:
     occupations, chunks = load_passages(args.data, args.languages)
     ranked = make_searcher(args, chunks)(args.query, args.k)
     if args.json:
-        results = [
-            {
-                "code": hit.code,
-                "title": hit.title,
-                "teer": occupations[hit.code].teer,
-                "score": round(hit.score, 4),
-                "section": hit.best.section,
-                "language": hit.best.language,
-                "passage": hit.best.text,
-            }
-            for hit in ranked
-        ]
-        print(json.dumps(results, indent=2, ensure_ascii=False))
+        print(json.dumps(search_results(ranked, occupations), indent=2, ensure_ascii=False))
         return EXIT_OK
     if not ranked:
         print("No occupation shares a term with the query.")
@@ -514,18 +520,7 @@ def _run_ask(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     problems = answer.citation_problems(reply, passages)
     if args.json:
-        result = {
-            "question": args.question,
-            "model": reply.model,
-            "stop_reason": reply.stop_reason,
-            "answer": reply.text,
-            "coverage": round(reply.coverage, 4),
-            "passages": [answer.source_id(chunk) for chunk in passages],
-            "citations": [
-                asdict(citation) for segment in reply.segments for citation in segment.citations
-            ],
-            "problems": problems,
-        }
+        result = answer.as_json(args.question, reply, passages, problems)
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
         print(answer.render(reply))
