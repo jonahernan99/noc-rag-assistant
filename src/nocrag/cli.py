@@ -12,6 +12,7 @@ passages to Claude (the ``answers`` extra) and prints an answer with citations;
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
 from collections.abc import Sequence
@@ -186,6 +187,18 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--json", action="store_true", help="Print JSON instead of text")
     _add_languages(ask, "NOC languages to index")
     _add_retriever(ask)
+
+    serve = commands.add_parser(
+        "serve", help="Serve search and cited answers over HTTP (needs the api extra)"
+    )
+    serve.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
+    serve.add_argument("--host", default="127.0.0.1", help="Address to listen on")
+    serve.add_argument("--port", type=_positive_int, default=8000, help="Port (default: 8000)")
+    serve.add_argument(
+        "--claude-model", default=answer.MODEL, help=f"Claude model (default: {answer.MODEL})"
+    )
+    _add_languages(serve, "NOC languages to index")
+    _add_retriever(serve)
 
     context = commands.add_parser(
         "context", help="Measure how often a question's occupation reaches Claude in ask"
@@ -535,6 +548,36 @@ def _run_ask(args: argparse.Namespace) -> int:
     return EXIT_ERROR if problems else EXIT_OK
 
 
+def build_app(args: argparse.Namespace):
+    """The HTTP app for ``serve``: passages loaded, index built, answers on if anthropic is."""
+    from nocrag.api import create_app
+
+    occupations, chunks = load_passages(args.data, args.languages)
+    answers = importlib.util.find_spec("anthropic") is not None
+    return create_app(
+        occupations,
+        chunks,
+        make_searcher(args, chunks),
+        ask=ask_claude if answers else None,
+        model=args.claude_model,
+        retriever=_label(args, args.retriever),
+    )
+
+
+def _run_serve(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+
+        app = build_app(args)
+    except ImportError as exc:
+        if exc.name not in ("fastapi", "uvicorn", "pydantic"):
+            raise
+        raise ImportError('nocrag serve needs the "api" extra: pip install -e ".[api]"') from exc
+    print(f"Serving on http://{args.host}:{args.port} (API docs at /docs)")
+    uvicorn.run(app, host=args.host, port=args.port)
+    return EXIT_OK
+
+
 def _run_context(args: argparse.Namespace) -> int:
     questions = read_questions(args.questions)
     if not questions:
@@ -578,6 +621,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "tune": _run_tune,
         "ask": _run_ask,
         "context": _run_context,
+        "serve": _run_serve,
     }
     try:
         return handlers[args.command](args)

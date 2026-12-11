@@ -1,5 +1,4 @@
 import json
-import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,16 +8,6 @@ import pytest
 from nocrag import cli, noc
 from nocrag.benchmark import read_cases
 from nocrag.cli import EXIT_ERROR, EXIT_OK, main
-
-
-@pytest.fixture
-def data_dir(tmp_path, noc_files, fr_noc_files):
-    data = tmp_path / "data"
-    data.mkdir()
-    for schema, (structure, elements) in ((noc.ENGLISH, noc_files), (noc.FRENCH, fr_noc_files)):
-        shutil.copy(structure, data / schema.structure_file)
-        shutil.copy(elements, data / schema.elements_file)
-    return data
 
 
 def test_search_prints_ranked_occupations_with_the_cited_passage(data_dir, capsys):

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import csv
+import shutil
 
 import pytest
+
+from nocrag import noc
 
 STRUCTURE_HEADER = [
     "Level",
@@ -275,3 +278,13 @@ class WordEncoder:
 @pytest.fixture
 def word_encoder():
     return WordEncoder(synonyms={"staff": "helper", "cook": "food"})
+
+
+@pytest.fixture
+def data_dir(tmp_path, noc_files, fr_noc_files):
+    data = tmp_path / "data"
+    data.mkdir()
+    for schema, (structure, elements) in ((noc.ENGLISH, noc_files), (noc.FRENCH, fr_noc_files)):
+        shutil.copy(structure, data / schema.structure_file)
+        shutil.copy(elements, data / schema.elements_file)
+    return data
