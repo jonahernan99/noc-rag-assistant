@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "noc-rag-assistant"
-version = "0.1.0"
+version = "0.2.0"
 description = "Question answering over Canada's National Occupational Classification, with measured retrieval and cited answers."
 readme = "README.md"
 requires-python = ">=3.10"
