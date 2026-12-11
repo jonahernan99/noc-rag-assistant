@@ -14,7 +14,8 @@ official National Occupational Classification (NOC) 2021.**
 > titles, beats keyword search overall (0.419 to 0.443) and on tech titles
 > (0.252 to 0.296), both differences tested on paired cases. `nocrag ask` now
 > sends the retrieved passages to Claude and returns an answer whose citations
-> are checked against them. Next: measuring how faithful those answers are.
+> are checked against them, also served over HTTP from a Docker image. Next:
+> measuring how faithful those answers are.
 
 The NOC describes all 516 occupation groups used in Canada's labour statistics,
 immigration programs and job postings: what each occupation does, what it
@@ -95,6 +96,40 @@ developers. Sending three occupations covers them, and Claude reads the
 passages to tell them apart. The questions name the occupation, which makes
 them easier than real job titles; the benchmark below measures that harder
 case.
+
+### HTTP API and Docker
+
+`nocrag serve` loads the passages and builds the index once, then serves the
+same results over HTTP, with interactive docs at `/docs`:
+
+```bash
+pip install -e ".[api,answers]"
+nocrag serve                      # http://127.0.0.1:8000
+curl "http://127.0.0.1:8000/search?q=machine+learning+engineer&k=3"
+curl -X POST http://127.0.0.1:8000/ask -H "Content-Type: application/json" \
+     -d '{"question": "What education does a data scientist need?", "k": 3}'
+```
+
+| Endpoint | Returns |
+|---|---|
+| `GET /health` | `{"status": "ok", "passages": 3096, "occupations": 516, "retriever": "bm25", "answers": true}` |
+| `GET /search?q=...&k=5` | The ranked occupations with the passage to cite, as `search --json` prints them |
+| `POST /ask` | The cited answer, as `ask --json` prints it; `"dry_run": true` returns the API request instead |
+
+An answer whose citations do not all trace to the passages sent is refused
+with 502 and the list of problems, rather than returned as if it were cited.
+Without credentials, `/ask` answers 502 with how to sign in; without the
+`answers` extra it serves only dry runs (503 otherwise).
+
+The Docker image bakes in the NOC files and serves BM25, so it needs neither
+torch nor an embedding model:
+
+```bash
+docker build -t noc-rag-assistant .
+docker run --rm -p 8000:8000 -e ANTHROPIC_API_KEY noc-rag-assistant
+```
+
+CI builds the image on every push, starts it and calls each endpoint.
 
 ## How it works
 
@@ -344,9 +379,9 @@ titles; results: [dense](results/dense_e5base_en_fr_jobbank_titles.json),
 - [x] Larger embedding model and a fusion weight tuned on a separate sample
 - [x] Answers generated from retrieved passages, with citations checked
       against the passages sent (`nocrag ask`)
+- [x] HTTP API (FastAPI) and Docker image, smoke-tested in CI
 - [ ] Faithfulness measured on a set of questions: is each cited claim
       supported by the sentence it cites?
-- [ ] HTTP API (FastAPI) and Docker image
 
 ## Development
 
