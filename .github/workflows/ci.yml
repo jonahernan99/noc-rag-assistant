@@ -35,15 +35,19 @@ jobs:
         run: docker run -d --name api -p 8000:8000 noc-rag-assistant
       - name: Health
         run: |
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8000/health \
-            | tee health.json
+          # The port accepts connections before the app has loaded the passages.
+          curl -fsS --retry 30 --retry-all-errors --retry-delay 2 -o health.json \
+            http://127.0.0.1:8000/health
+          cat health.json
           python -c "import json; h = json.load(open('health.json')); assert h['answers'] and h['occupations'] == 516, h"
       - name: Search
         run: |
-          curl -fsS "http://127.0.0.1:8000/search?q=machine+learning+engineer&k=3" | tee search.json
+          curl -fsS -o search.json "http://127.0.0.1:8000/search?q=machine+learning+engineer&k=3"
+          cat search.json
           python -c "import json; r = json.load(open('search.json')); assert len(r) == 3, r"
       - name: Ask (dry run, no credentials)
         run: |
+          set -o pipefail
           curl -fsS -X POST http://127.0.0.1:8000/ask -H "Content-Type: application/json" \
             -d '{"question": "What do data scientists need to study?", "dry_run": true}' \
             | python -c "import json, sys; r = json.load(sys.stdin)['request']; assert r['messages'], r"
