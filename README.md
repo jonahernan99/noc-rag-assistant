@@ -14,8 +14,8 @@ official National Occupational Classification (NOC) 2021.**
 > titles, beats keyword search overall (0.419 to 0.443) and on tech titles
 > (0.252 to 0.296), both differences tested on paired cases. `nocrag ask` now
 > sends the retrieved passages to Claude and returns an answer whose citations
-> are checked against them, also served over HTTP from a Docker image. Next:
-> measuring how faithful those answers are.
+> are checked against them, also served over HTTP from a Docker image. The
+> answers themselves are not evaluated: see [Limitations](#limitations).
 
 The NOC describes all 516 occupation groups used in Canada's labour statistics,
 immigration programs and job postings: what each occupation does, what it
@@ -366,6 +366,22 @@ titles; results: [dense](results/dense_e5base_en_fr_jobbank_titles.json),
   picks (0.8 for small, 0.5 for base) come from only 300 titles, so the tech
   weight is the least certain setting here.
 
+## Limitations
+
+- **Answer quality is not measured.** Generating answers calls the Claude
+  API, which is billed per token, and this project is kept at no cost. The
+  answer code is tested against hand-built replies in the API's shape, but no
+  live answers have been generated or evaluated here. What is measured is
+  retrieval: whether the passages that answer a question reach the model
+  (30/30 questions at k = 3).
+- **The citation check is structural.** It confirms that every citation
+  points to a passage that was sent and quotes it, not that the passage
+  supports the claim. Measuring that (faithfulness) needs live answers and a
+  judgement of each cited claim; `nocrag ask --json` produces the input such
+  an evaluation would need.
+- **The 30 questions name their occupation**, which makes them easier than
+  real job titles; the Job Bank benchmark measures the harder case.
+
 ## Roadmap
 
 - [x] NOC 2021 reader and download command
@@ -381,7 +397,8 @@ titles; results: [dense](results/dense_e5base_en_fr_jobbank_titles.json),
       against the passages sent (`nocrag ask`)
 - [x] HTTP API (FastAPI) and Docker image, smoke-tested in CI
 - [ ] Faithfulness measured on a set of questions: is each cited claim
-      supported by the sentence it cites?
+      supported by the sentence it cites? Out of scope while the project
+      runs at no cost (see [Limitations](#limitations))
 
 ## Development
 
