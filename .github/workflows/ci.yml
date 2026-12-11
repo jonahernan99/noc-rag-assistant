@@ -24,3 +24,32 @@ jobs:
         run: ruff check . && ruff format --check .
       - name: Test
         run: pytest --cov=nocrag --cov-report=term-missing
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: docker build -t noc-rag-assistant .
+      - name: Start
+        run: docker run -d --name api -p 8000:8000 noc-rag-assistant
+      - name: Health
+        run: |
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8000/health \
+            | tee health.json
+          python -c "import json; h = json.load(open('health.json')); assert h['answers'] and h['occupations'] == 516, h"
+      - name: Search
+        run: |
+          curl -fsS "http://127.0.0.1:8000/search?q=machine+learning+engineer&k=3" | tee search.json
+          python -c "import json; r = json.load(open('search.json')); assert len(r) == 3, r"
+      - name: Ask (dry run, no credentials)
+        run: |
+          curl -fsS -X POST http://127.0.0.1:8000/ask -H "Content-Type: application/json" \
+            -d '{"question": "What do data scientists need to study?", "dry_run": true}' \
+            | python -c "import json, sys; r = json.load(sys.stdin)['request']; assert r['messages'], r"
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:8000/ask \
+            -H "Content-Type: application/json" -d '{"question": "What do nurses do?"}')
+          test "$code" = 502
+      - name: Logs
+        if: always()
+        run: docker logs api
