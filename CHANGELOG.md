@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (2026-12-19)
+
+- `nocrag context` also compares smaller contexts: the best passage of each
+  occupation, the top k and top 3k passages ranked on their own, and every
+  passage of each occupation (what `ask` sends), by how often the answering
+  passage is sent and how many characters are sent (`compare_contexts`).
+- Result: with BM25 only whole occupations send all 30 answering passages
+  (11,574 characters on average); its nine best passages send 17 and are
+  longer. `ask` keeps sending whole occupations.
+
 ## 0.2.0 (2026-12-11)
 
 - `nocrag serve`: an HTTP API (FastAPI) with `GET /health`, `GET /search` and
