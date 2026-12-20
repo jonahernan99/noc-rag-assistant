@@ -7,6 +7,13 @@ occupation is among them: *context recall at k* is the share of questions
 for which it is. It is measured here without calling the API, and the same
 questions are meant for judging the answers themselves later.
 
+``compare_contexts`` asks whether a smaller context would do: each
+question's *answering passage* is the named section of its occupation, and
+each option is scored by how often that passage is sent and how many
+characters it sends. Ranking passages directly favours an occupation's
+overview, which repeats its job titles, while the answer is usually in its
+duties or requirements; that is why ``ask`` sends whole occupations.
+
 The set in ``benchmarks/questions.csv`` was written by hand: each question is
 answered by the named section of one unit group, checked against the NOC
 text. Questions avoid occupations the NOC splits ambiguously (a "social
@@ -21,8 +28,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from nocrag.chunks import SECTIONS
-from nocrag.retrievers import Searcher
+from nocrag.answer import context_passages
+from nocrag.chunks import SECTIONS, Chunk
+from nocrag.retrievers import PassageIndex, Searcher
 
 
 @dataclass(frozen=True)
@@ -76,3 +84,65 @@ def context_recall(questions: Sequence[Question], search: Searcher, k: int) -> C
         if question.code not in retrieved:
             misses.append(Miss(question.text, question.code, retrieved))
     return ContextRecall(k, len(questions), len(questions) - len(misses), tuple(misses))
+
+
+@dataclass(frozen=True)
+class ContextOption:
+    """One way of choosing the passages sent with a question."""
+
+    name: str
+    questions: int
+    answered: int
+    """Questions whose answering passage is among those sent."""
+    mean_characters: float
+    """Average length of what is sent, a proxy for its tokens."""
+
+
+def answers(question: Question, chunk: Chunk) -> bool:
+    """Whether ``chunk`` is the question's answering passage, in either language."""
+    return chunk.code == question.code and chunk.section == question.section
+
+
+def compare_contexts(
+    questions: Sequence[Question],
+    search: Searcher,
+    index: PassageIndex,
+    chunks: Sequence[Chunk],
+    k: int,
+) -> list[ContextOption]:
+    """Score four contexts of increasing size per question.
+
+    - the best passage of each of the top ``k`` occupations (the cited one);
+    - the top ``k`` and top ``3 * k`` passages ranked on their own, the latter
+      as many passages as whole occupations give;
+    - every passage of the top ``k`` occupations, what ``ask`` sends.
+    """
+    if k < 1:
+        raise ValueError("k must be at least 1")
+    options: dict[str, list[list[Chunk]]] = {
+        f"best passage of each of the top {k} occupations": [],
+        f"top {k} passages": [],
+        f"top {3 * k} passages": [],
+        f"every passage of the top {k} occupations (sent by ask)": [],
+    }
+    lists = list(options.values())
+    for question in questions:
+        ranked = search(question.text, k)
+        passages = [hit.chunk for hit in index.search(question.text, k=3 * k)]
+        lists[0].append([hit.best for hit in ranked])
+        lists[1].append(passages[:k])
+        lists[2].append(passages)
+        lists[3].append(context_passages(ranked, chunks))
+    return [
+        ContextOption(
+            name,
+            len(questions),
+            sum(
+                any(answers(q, chunk) for chunk in sent)
+                for q, sent in zip(questions, contexts, strict=True)
+            ),
+            sum(sum(len(chunk.text) for chunk in sent) for sent in contexts)
+            / max(len(questions), 1),
+        )
+        for name, contexts in options.items()
+    ]
