@@ -97,6 +97,29 @@ passages to tell them apart. The questions name the occupation, which makes
 them easier than real job titles; the benchmark below measures that harder
 case.
 
+Sending whole occupations costs context: nine passages, about 11,600
+characters per question, of which one answers it. Smaller contexts were
+tested on the same questions, counting how often the *answering passage*
+(the labelled section of the labelled occupation) is among those sent:
+
+| Context sent (k = 3) | BM25: answered | characters | Dense, E5 small: answered | characters |
+|---|---:|---:|---:|---:|
+| Best passage of each occupation | 6/30 | 4,873 | 17/30 | 2,647 |
+| Top 3 passages | 12/30 | 4,857 | 22/30 | 2,727 |
+| Top 9 passages | 17/30 | 13,225 | 27/30 | 8,078 |
+| **Every passage of each occupation (sent by `ask`)** | **30/30** | 11,574 | 27/30 | 10,705 |
+
+Ranked on their own, passages lose the answer: BM25 puts an occupation's
+overview first, because it repeats the job titles the question names, while
+the answer to "what does a bookkeeper do?" is in the duties. Its nine best
+passages are longer than three whole occupations and hold the answer for
+only 17 questions. Embeddings rank passages better (27/30 with nine
+passages), but no smaller context matches whole occupations from BM25, so
+`ask` keeps sending them. Character counts are a proxy for tokens; the
+hybrid ranks occupations only, so it has no passage row
+([`results/context_bm25_questions.json`](results/context_bm25_questions.json),
+[`results/context_dense_e5small_questions.json`](results/context_dense_e5small_questions.json)).
+
 ### HTTP API and Docker
 
 `nocrag serve` loads the passages and builds the index once, then serves the
