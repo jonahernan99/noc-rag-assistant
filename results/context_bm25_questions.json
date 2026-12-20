@@ -11,5 +11,31 @@
     "5": 1.0
   },
   "k": 3,
-  "misses": []
+  "misses": [],
+  "contexts": [
+    {
+      "name": "best passage of each of the top 3 occupations",
+      "questions": 30,
+      "answered": 6,
+      "mean_characters": 4873.5
+    },
+    {
+      "name": "top 3 passages",
+      "questions": 30,
+      "answered": 12,
+      "mean_characters": 4856.6
+    },
+    {
+      "name": "top 9 passages",
+      "questions": 30,
+      "answered": 17,
+      "mean_characters": 13225.4
+    },
+    {
+      "name": "every passage of the top 3 occupations (sent by ask)",
+      "questions": 30,
+      "answered": 30,
+      "mean_characters": 11573.7
+    }
+  ]
 }

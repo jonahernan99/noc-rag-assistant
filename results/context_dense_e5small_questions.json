@@ -39,5 +39,31 @@
         "41221"
       ]
     }
+  ],
+  "contexts": [
+    {
+      "name": "best passage of each of the top 3 occupations",
+      "questions": 30,
+      "answered": 17,
+      "mean_characters": 2646.7
+    },
+    {
+      "name": "top 3 passages",
+      "questions": 30,
+      "answered": 22,
+      "mean_characters": 2726.7
+    },
+    {
+      "name": "top 9 passages",
+      "questions": 30,
+      "answered": 27,
+      "mean_characters": 8077.7
+    },
+    {
+      "name": "every passage of the top 3 occupations (sent by ask)",
+      "questions": 30,
+      "answered": 27,
+      "mean_characters": 10705.5
+    }
   ]
 }
