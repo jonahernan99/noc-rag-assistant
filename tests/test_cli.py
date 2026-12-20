@@ -381,6 +381,11 @@ def test_context_reports_recall_at_each_k_and_the_misses(data_dir, tmp_path, cap
     saved = json.loads(report.read_text(encoding="utf-8"))
     assert saved["recall"] == {"1": 0.5, "2": 0.5, "5": 0.5} and saved["k"] == 2
     assert saved["misses"][0]["code"] == "21232"
+    assert "Answering passage sent (its occupation and section), by context:" in out
+    contexts = {option["name"]: option for option in saved["contexts"]}
+    whole = contexts["every passage of the top 2 occupations (sent by ask)"]
+    assert whole["questions"] == 2 and whole["answered"] == 1  # the ML engineer's duties
+    assert whole["mean_characters"] > contexts["top 2 passages"]["mean_characters"]
 
 
 def test_ask_without_credentials_says_how_to_sign_in(data_dir, monkeypatch, capsys):

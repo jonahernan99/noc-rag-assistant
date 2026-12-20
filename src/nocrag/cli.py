@@ -25,7 +25,7 @@ from nocrag.benchmark import TECH_CODES, build_cases, read_cases, read_jobbank, 
 from nocrag.bm25 import BM25Index, OccupationHit
 from nocrag.chunks import Chunk, build_chunks
 from nocrag.evaluate import as_dict, codes, compare, evaluate
-from nocrag.questions import context_recall, read_questions
+from nocrag.questions import compare_contexts, context_recall, read_questions
 from nocrag.retrievers import RRF_K, Searcher, hybrid_searcher, index_searcher
 from nocrag.tuning import DEFAULT_BM25_WEIGHT, tune_bm25_weight
 
@@ -267,6 +267,21 @@ def make_searcher(
         return searchers[0]
     weight = args.bm25_weight
     return hybrid_searcher(searchers, weights=(weight, 1 - weight))
+
+
+def _passage_index(args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str]):
+    """The passage index behind ``--retriever``; None for the hybrid, which ranks
+    occupations only."""
+    if args.retriever == "bm25":
+        return BM25Index(chunks)
+    if args.retriever == "dense":
+        from nocrag.dense import DenseIndex
+
+        cache = args.cache if args.cache is not None else args.data / "embeddings"
+        dense = DenseIndex.build(chunks, make_encoder(args.model), cache_dir=cache)
+        dense.precompute_queries(queries)
+        return dense
+    return None
 
 
 def _dense_searcher(args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str]):
@@ -596,6 +611,15 @@ def _run_context(args: argparse.Namespace) -> int:
         print(f"Missed at k={args.k}:")
     for miss in misses:
         print(f"  {miss.question}  expected {miss.code}, got {' '.join(miss.retrieved)}")
+    index = _passage_index(args, chunks, [question.text for question in questions])
+    contexts = [] if index is None else compare_contexts(questions, search, index, chunks, args.k)
+    if contexts:
+        print("Answering passage sent (its occupation and section), by context:")
+    for option in contexts:
+        print(
+            f"  {option.answered:>3}/{option.questions}  "
+            f"{option.mean_characters:>8,.0f} characters  {option.name}"
+        )
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         report = {
@@ -605,6 +629,10 @@ def _run_context(args: argparse.Namespace) -> int:
             "recall": {str(k): round(result.recall, 4) for k, result in results.items()},
             "k": args.k,
             "misses": [asdict(miss) for miss in misses],
+            "contexts": [
+                {**asdict(option), "mean_characters": round(option.mean_characters, 1)}
+                for option in contexts
+            ],
         }
         args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", "utf-8")
     return EXIT_OK
