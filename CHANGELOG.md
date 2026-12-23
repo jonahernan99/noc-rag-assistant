@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 (2026-12-23)
+
+- `--rerank` on `search` and `evaluate`: a cross-encoder reorders the first
+  stage's best occupations (`--rerank-depth`, default 20) by their overview
+  passage in the query's language (`--rerank-languages match`), fused with
+  the first stage's order by weighted RRF (`--rerank-weight`). Scores are
+  batched and cached under `data/rerank` (`nocrag.rerank`).
+- `compare --candidate-rerank` and `tune --rerank` measure the reranker and
+  choose its weight on a development benchmark; `tuning.tune_fusion_weight`
+  is the general form of the weight search.
+- Result: bge-reranker-v2-m3 on the tuned e5-base hybrid raises general
+  hit@1 from 0.443 to 0.467 (exact McNemar p = 0.006); on tech titles hit@1
+  does not change detectably (0.296 to 0.302) while hit@5 rises to 0.536.
+  The smaller mMiniLM reranker lowers hit@1 and is not recommended.
+
 ## 0.3.0 (2026-12-19)
 
 - `nocrag context` also compares smaller contexts: the best passage of each
