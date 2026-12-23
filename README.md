@@ -61,6 +61,23 @@ which is why it ranks first. A French query is answered from the French text
 of the same unit groups. `--json` prints the full cited passages, and
 `--languages en` limits the index to English.
 
+`--rerank` reorders the first stage's 20 best occupations with a
+cross-encoder, which reads the query and each occupation's overview together
+(same extra; the default model downloads about 470 MB, and scores are cached
+under `data/rerank`). A cross-encoder is slow on a CPU, a few pairs per second
+for long passages, so a GPU is needed to score whole benchmarks:
+
+```bash
+nocrag search "journeyman plumber gasfitter" --retriever hybrid --rerank \
+  --reranker BAAI/bge-reranker-v2-m3 --rerank-weight 0.7
+```
+
+`--rerank-weight` sets how much the reranker's order counts against the first
+stage's (1 by default: its order alone), `--rerank-depth` how many occupations
+it reads, and `--rerank-languages` whether it scores only the overview in the
+query's language (`match`, the default) or every language. The occupation keeps
+the passage the first stage chose to cite.
+
 ### Cited answers
 
 `nocrag ask` retrieves the best occupations for a question and has Claude
