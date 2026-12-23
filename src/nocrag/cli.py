@@ -28,7 +28,13 @@ from nocrag.bm25 import BM25Index, OccupationHit
 from nocrag.chunks import Chunk, build_chunks
 from nocrag.evaluate import as_dict, codes, compare, evaluate
 from nocrag.questions import compare_contexts, context_recall, read_questions
-from nocrag.rerank import DEFAULT_DEPTH, DEFAULT_RERANK_WEIGHT, DEFAULT_RERANKER
+from nocrag.rerank import (
+    DEFAULT_DEPTH,
+    DEFAULT_LANGUAGES,
+    DEFAULT_RERANK_WEIGHT,
+    DEFAULT_RERANKER,
+    LANGUAGE_MODES,
+)
 from nocrag.retrievers import RRF_K, Searcher, hybrid_searcher, index_searcher
 from nocrag.tuning import DEFAULT_BM25_WEIGHT, tune_bm25_weight, tune_fusion_weight
 
@@ -110,6 +116,13 @@ def _add_rerank_settings(command: argparse.ArgumentParser) -> None:
         default=DEFAULT_RERANK_WEIGHT,
         help="Weight of the reranker's order against the first stage's "
         f"(default: {DEFAULT_RERANK_WEIGHT}, the reranker's order)",
+    )
+    command.add_argument(
+        "--rerank-languages",
+        choices=LANGUAGE_MODES,
+        default=DEFAULT_LANGUAGES,
+        help="Score the overview in the query's language only (match) or in every language, "
+        f"keeping the best (all; default: {DEFAULT_LANGUAGES})",
     )
 
 
@@ -337,7 +350,12 @@ def _reranked(
 ) -> Searcher:
     from nocrag.rerank import Reranker, prime_reranker, rerank_searcher
 
-    reranker = Reranker(make_scorer(args.reranker), chunks, cache_dir=args.data / "rerank")
+    reranker = Reranker(
+        make_scorer(args.reranker),
+        chunks,
+        cache_dir=args.data / "rerank",
+        languages=args.rerank_languages,
+    )
     if queries:
         prime_reranker(reranker, first_stage, queries, depth=args.rerank_depth)
     return rerank_searcher(first_stage, reranker, depth=args.rerank_depth, weight=weight)
@@ -595,6 +613,7 @@ def _rerank_settings(args: argparse.Namespace) -> dict[str, Any]:
         "reranker": args.reranker,
         "rerank_depth": args.rerank_depth,
         "rerank_weight": args.rerank_weight,
+        "rerank_languages": args.rerank_languages,
     }
 
 
@@ -626,6 +645,7 @@ def _tune_rerank(
             **first,
             "reranker": args.reranker,
             "rerank_depth": args.rerank_depth,
+            "rerank_languages": args.rerank_languages,
             "languages": list(languages),
             "best_rerank_weight": tuning.best_weight,
             "by_weight": [

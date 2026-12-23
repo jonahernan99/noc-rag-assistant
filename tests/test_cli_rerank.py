@@ -104,6 +104,7 @@ def test_tune_chooses_the_rerank_weight(data_dir, fake_reranker, tmp_path, capsy
     saved = json.loads(report.read_text(encoding="utf-8"))
     assert saved["first_stage"] == "bm25" and "model" not in saved
     assert saved["reranker"] == DEFAULT_RERANKER and saved["rerank_depth"] == 20
+    assert saved["rerank_languages"] == "match"
     by_weight = {row["rerank_weight"]: row["hit_at_1"] for row in saved["by_weight"]}
     # The stand-in reranker is wrong on the data scientist, so the first stage must count.
     assert by_weight[0.0] == 1.0 and by_weight[1.0] == 0.5

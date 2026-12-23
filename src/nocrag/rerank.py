@@ -5,9 +5,14 @@ compare them; a cross-encoder reads the query and the passage together and
 outputs one relevance score, which is usually more accurate and far slower.
 So it only reorders the first stage's best few occupations (``depth``).
 
-Each occupation is scored by its ``overview`` passages (title, definition and
-example job titles), in every indexed language, and keeps its best score: a
-job title is matched by an occupation's name and examples, not its duties.
+Each occupation is scored by its ``overview`` passage (title, definition and
+example job titles): a job title is matched by an occupation's name and
+examples, not its duties. By default only the passage in the query's language
+is scored (French if ``benchmark.looks_french``, English otherwise, any
+language if the occupation has no passage in it): a multilingual
+cross-encoder's scores are not comparable across languages, so taking the best
+of an English and a French passage rewards whichever language the model happens
+to score higher. ``languages="all"`` scores every language and keeps the best.
 Passages longer than the model's limit (512 tokens) are cut, so very long lists
 of example titles are only partly read.
 
@@ -34,6 +39,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
+from nocrag.benchmark import looks_french
 from nocrag.bm25 import OccupationHit
 from nocrag.chunks import Chunk
 from nocrag.retrievers import RRF_K, Searcher, reciprocal_rank_fusion
@@ -44,6 +50,9 @@ DEFAULT_DEPTH = 20
 #: Weight of the reranker's order in the fusion; the first stage gets the rest.
 DEFAULT_RERANK_WEIGHT = 1.0
 SECTION = "overview"
+#: Which overview passages are scored: the query's language only, or every language.
+LANGUAGE_MODES = ("match", "all")
+DEFAULT_LANGUAGES = "match"
 
 
 class PairScorer(Protocol):
@@ -95,9 +104,17 @@ class Reranker:
     """Scores occupations for a query by their best overview passage."""
 
     def __init__(
-        self, scorer: PairScorer, chunks: Sequence[Chunk], *, cache_dir: Path | None = None
+        self,
+        scorer: PairScorer,
+        chunks: Sequence[Chunk],
+        *,
+        cache_dir: Path | None = None,
+        languages: str = DEFAULT_LANGUAGES,
     ) -> None:
+        if languages not in LANGUAGE_MODES:
+            raise ValueError(f"languages must be one of {LANGUAGE_MODES}")
         self.scorer = scorer
+        self.languages = languages
         self.passages: dict[str, list[Chunk]] = {}
         for chunk in chunks:
             if chunk.section == SECTION:
@@ -116,6 +133,14 @@ class Reranker:
     def _key(query: str, chunk: Chunk) -> str:
         return f"{query}\t{chunk.id}"
 
+    def scored_passages(self, query: str, code: str) -> list[Chunk]:
+        """The overview passages of ``code`` that are scored for ``query``."""
+        chunks = self.passages.get(code, [])
+        if self.languages == "all":
+            return chunks
+        language = "fr" if looks_french(query) else "en"
+        return [chunk for chunk in chunks if chunk.language == language] or chunks
+
     def prime(self, items: Iterable[tuple[str, Sequence[str]]]) -> int:
         """Score every (query, occupation codes) item not yet cached, in one batch.
 
@@ -124,7 +149,7 @@ class Reranker:
         pending: dict[str, tuple[str, str]] = {}
         for query, codes in items:
             for code in codes:
-                for chunk in self.passages.get(code, []):
+                for chunk in self.scored_passages(query, code):
                     key = self._key(query, chunk)
                     if key not in self._scores and key not in pending:
                         pending[key] = (query, chunk.text)
@@ -146,7 +171,7 @@ class Reranker:
         self.prime([(query, [hit.code for hit in hits])])
         scored = []
         for position, hit in enumerate(hits):
-            chunks = self.passages.get(hit.code, [])
+            chunks = self.scored_passages(query, hit.code)
             best = max((self._scores[self._key(query, c)] for c in chunks), default=None)
             scored.append((best is None, -(best or 0.0), position, hit, best))
         scored.sort(key=lambda item: item[:3])

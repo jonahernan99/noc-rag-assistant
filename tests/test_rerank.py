@@ -58,10 +58,31 @@ def test_rerank_orders_occupations_by_their_best_overview_passage():
     assert ranked[0].score == 2.0 and ranked[1].score == 0.0
 
 
-def test_every_language_is_scored_and_the_best_one_counts():
-    reranker = Reranker(OverlapScorer(), CHUNKS)
+def test_only_the_passage_in_the_querys_language_is_scored_by_default():
+    scorer = OverlapScorer()
+    reranker = Reranker(scorer, CHUNKS)
+    # "de" marks a French title: the French overview of the cooks is scored.
+    ranked = reranker.rerank("cuisinier de ligne", [hit("333", 2), hit("111", 1)])
+    assert [h.code for h in ranked] == ["111", "333"]
+    # An English title scores the English overviews only.
+    english = reranker.rerank("cuisinier", [hit("333", 2), hit("111", 1)])
+    assert [h.code for h in english] == ["333", "111"]  # a tie at 0 keeps the order
+    scored = [passage for call in scorer.calls for _, passage in call]
+    assert "Cuisiniers. Exemples: cuisinier" not in scored[-2:]
+
+
+def test_occupations_without_a_passage_in_the_querys_language_use_any_language():
+    english_only = [c for c in CHUNKS if c.language == "en"]
+    reranker = Reranker(OverlapScorer(), english_only)
+    assert [c.language for c in reranker.scored_passages("cuisinier de ligne", "111")] == ["en"]
+
+
+def test_all_languages_can_be_scored_and_the_best_one_counts():
+    reranker = Reranker(OverlapScorer(), CHUNKS, languages="all")
     ranked = reranker.rerank("cuisinier", [hit("333", 2), hit("111", 1)])
     assert [h.code for h in ranked] == ["111", "333"]
+    with pytest.raises(ValueError):
+        Reranker(OverlapScorer(), CHUNKS, languages="fr")
 
 
 def test_reranking_keeps_the_passage_the_first_stage_chose_to_cite():
@@ -92,25 +113,22 @@ def test_only_the_top_depth_occupations_are_reranked():
     search = rerank_searcher(first_stage(["111", "333", "222"]), reranker, depth=2)
     # "222" matches best but lies beyond the depth, so it stays last.
     assert [h.code for h in search("data analyst pastry", 3)] == ["333", "111", "222"]
-    assert {pair[1].split(".")[0] for call in scorer.calls for pair in call} == {
-        "Cooks",
-        "Cuisiniers",
-        "Bakers",
-    }
+    assert {pair[1].split(".")[0] for call in scorer.calls for pair in call} == {"Cooks", "Bakers"}
 
 
 def test_scores_are_cached_and_primed_in_one_batch(tmp_path):
     scorer = OverlapScorer()
     reranker = Reranker(scorer, CHUNKS, cache_dir=tmp_path)
     search = first_stage(["111", "222", "333"])
-    assert prime_reranker(reranker, search, ["data analyst", "baker", "baker"], depth=3) == 8
+    # Two English queries, three English overviews each.
+    assert prime_reranker(reranker, search, ["data analyst", "baker", "baker"], depth=3) == 6
     assert len(scorer.calls) == 1
     rerank_searcher(search, reranker, depth=3)("baker", 3)
     assert len(scorer.calls) == 1  # nothing left to score
 
     # A new reranker over the same passages and model reads the scores from disk.
     files = list(tmp_path.glob("test_overlap-*.json"))
-    assert len(files) == 1 and len(json.loads(files[0].read_text(encoding="utf-8"))) == 8
+    assert len(files) == 1 and len(json.loads(files[0].read_text(encoding="utf-8"))) == 6
     fresh = OverlapScorer()
     again = Reranker(fresh, CHUNKS, cache_dir=tmp_path)
     assert prime_reranker(again, search, ["data analyst"], depth=3) == 0
