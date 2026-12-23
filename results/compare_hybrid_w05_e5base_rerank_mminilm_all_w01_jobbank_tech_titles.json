@@ -1,0 +1,23 @@
+{
+  "benchmark": "benchmarks/jobbank_tech_titles.csv",
+  "baseline": "hybrid",
+  "candidate": "hybrid",
+  "model": "intfloat/multilingual-e5-base",
+  "bm25_weight": 0.5,
+  "candidate_rerank": {
+    "reranker": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+    "rerank_depth": 20,
+    "rerank_weight": 0.1,
+    "rerank_languages": "all"
+  },
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "cases": 500,
+  "baseline_hit_at_1": 0.296,
+  "candidate_hit_at_1": 0.296,
+  "only_baseline": 2,
+  "only_candidate": 2,
+  "p_value": 1.0
+}

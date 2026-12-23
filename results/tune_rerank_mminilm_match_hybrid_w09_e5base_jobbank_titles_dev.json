@@ -1,0 +1,105 @@
+{
+  "benchmark": "benchmarks/jobbank_titles_dev.csv",
+  "first_stage": "hybrid",
+  "model": "intfloat/multilingual-e5-base",
+  "rrf_k": 60,
+  "bm25_weight": 0.9,
+  "reranker": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+  "rerank_depth": 20,
+  "rerank_languages": "match",
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "best_rerank_weight": 0.1,
+  "by_weight": [
+    {
+      "rerank_weight": 0.0,
+      "cases": 1000,
+      "hit_at_1": 0.459,
+      "hit_at_5": 0.673,
+      "mrr_at_10": 0.5509599206349207,
+      "minor_group_at_1": 0.514
+    },
+    {
+      "rerank_weight": 0.1,
+      "cases": 1000,
+      "hit_at_1": 0.459,
+      "hit_at_5": 0.678,
+      "mrr_at_10": 0.5522587301587305,
+      "minor_group_at_1": 0.515
+    },
+    {
+      "rerank_weight": 0.2,
+      "cases": 1000,
+      "hit_at_1": 0.457,
+      "hit_at_5": 0.684,
+      "mrr_at_10": 0.5529900793650793,
+      "minor_group_at_1": 0.514
+    },
+    {
+      "rerank_weight": 0.3,
+      "cases": 1000,
+      "hit_at_1": 0.442,
+      "hit_at_5": 0.678,
+      "mrr_at_10": 0.5459154761904762,
+      "minor_group_at_1": 0.498
+    },
+    {
+      "rerank_weight": 0.4,
+      "cases": 1000,
+      "hit_at_1": 0.419,
+      "hit_at_5": 0.673,
+      "mrr_at_10": 0.5314440476190474,
+      "minor_group_at_1": 0.468
+    },
+    {
+      "rerank_weight": 0.5,
+      "cases": 1000,
+      "hit_at_1": 0.406,
+      "hit_at_5": 0.665,
+      "mrr_at_10": 0.5178444444444443,
+      "minor_group_at_1": 0.459
+    },
+    {
+      "rerank_weight": 0.6,
+      "cases": 1000,
+      "hit_at_1": 0.385,
+      "hit_at_5": 0.641,
+      "mrr_at_10": 0.4947007936507932,
+      "minor_group_at_1": 0.443
+    },
+    {
+      "rerank_weight": 0.7,
+      "cases": 1000,
+      "hit_at_1": 0.365,
+      "hit_at_5": 0.613,
+      "mrr_at_10": 0.47474126984126935,
+      "minor_group_at_1": 0.422
+    },
+    {
+      "rerank_weight": 0.8,
+      "cases": 1000,
+      "hit_at_1": 0.348,
+      "hit_at_5": 0.589,
+      "mrr_at_10": 0.4512591269841266,
+      "minor_group_at_1": 0.405
+    },
+    {
+      "rerank_weight": 0.9,
+      "cases": 1000,
+      "hit_at_1": 0.314,
+      "hit_at_5": 0.567,
+      "mrr_at_10": 0.42275119047619014,
+      "minor_group_at_1": 0.372
+    },
+    {
+      "rerank_weight": 1.0,
+      "cases": 1000,
+      "hit_at_1": 0.295,
+      "hit_at_5": 0.556,
+      "mrr_at_10": 0.40794960317460277,
+      "minor_group_at_1": 0.354
+    }
+  ]
+}
