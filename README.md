@@ -12,7 +12,9 @@ official National Occupational Classification (NOC) 2021.**
 > hit@1 from 0.279 to 0.419, and from 0.038 to 0.469 on French titles. Adding
 > multilingual embeddings in a hybrid, with the fusion weight tuned on separate
 > titles, beats keyword search overall (0.419 to 0.443) and on tech titles
-> (0.252 to 0.296), both differences tested on paired cases. `nocrag ask` now
+> (0.252 to 0.296), both differences tested on paired cases. Reranking its top
+> 20 occupations with a multilingual cross-encoder raises the general score
+> again, to 0.467 (p = 0.006). `nocrag ask` now
 > sends the retrieved passages to Claude and returns an answer whose citations
 > are checked against them, also served over HTTP from a Docker image. The
 > answers themselves are not evaluated: see [Limitations](#limitations).
@@ -406,6 +408,71 @@ titles; results: [dense](results/dense_e5base_en_fr_jobbank_titles.json),
   picks (0.8 for small, 0.5 for base) come from only 300 titles, so the tech
   weight is the least certain setting here.
 
+### Reranking with a cross-encoder
+
+BM25 and the embedding model score the title and each passage separately. A
+cross-encoder reads the two together and outputs one relevance score, usually
+more accurate and far slower, so it only reorders the tuned hybrid's 20 best
+occupations. It reads each occupation's overview (title, definition and
+example titles) in the title's language, and its order is fused with the
+hybrid's by weighted RRF ([`nocrag.rerank`](src/nocrag/rerank.py)). As
+before, the weight is chosen on the development samples and each test set is
+scored once.
+
+```bash
+nocrag tune --rerank --reranker BAAI/bge-reranker-v2-m3 --benchmark benchmarks/jobbank_titles_dev.csv \
+  --model intfloat/multilingual-e5-base --bm25-weight 0.9
+nocrag compare --benchmark benchmarks/jobbank_titles.csv --baseline hybrid --candidate hybrid \
+  --model intfloat/multilingual-e5-base --bm25-weight 0.9 \
+  --candidate-rerank --reranker BAAI/bge-reranker-v2-m3 --rerank-weight 0.7
+```
+
+Two multilingual cross-encoders were tried. On the development samples
+(hit@1; the hybrid alone scores 0.459 on the general sample and 0.353 on the
+tech one):
+
+| Reranker | General: reranker alone | General: best weight | Tech: reranker alone | Tech: best weight |
+| --- | ---: | ---: | ---: | ---: |
+| mMiniLM (118 M), best of both languages | 0.255 | 0.0 (0.459) | 0.193 | 0.1 (0.357) |
+| mMiniLM, title's language only | 0.295 | 0.1 (0.459) | 0.207 | 0.2 (0.363) |
+| **bge-reranker-v2-m3** (568 M), title's language only | 0.445 | **0.7 (0.474)** | 0.367 | **0.6 (0.393)** |
+
+([`tune_rerank_*`](results/) files). Scored once on the test sets, at the
+weights their development samples chose (hit@1, hit@5 in brackets):
+
+| Benchmark | Tuned hybrid (e5-base) | + mMiniLM | **+ bge** | Right only without / with bge, p |
+| --- | ---: | ---: | ---: | ---: |
+| All titles (2,000) | 0.443 (0.670) | 0.445 | **0.467 (0.691)** | 119 / 166, p = 0.006 |
+| French-looking titles (601) | 0.484 (0.710) | | **0.511 (0.737)** | |
+| English-looking titles (1,399) | 0.425 (0.652) | | **0.447 (0.671)** | |
+| Tech titles (500) | 0.296 (0.486) | 0.286 | 0.302 (**0.536**) | 20 / 23, p = 0.76 |
+
+([general](results/hybrid_w09_e5base_rerank_bgem3_w07_en_fr_jobbank_titles.json),
+[tech](results/hybrid_w05_e5base_rerank_bgem3_w06_en_fr_jobbank_tech_titles.json),
+and the `compare_*rerank*` files in [`results/`](results/))
+
+- **bge-reranker-v2-m3 gives the best general result so far**, 0.443 to 0.467,
+  with 166 titles right only after reranking and 119 only before (p = 0.006).
+  It helps on both French and English titles.
+- **On tech titles it moves hit@5, not hit@1.** hit@1 stays within chance
+  (0.296 to 0.302, p = 0.76) while hit@5 rises from 0.486 to 0.536 (not
+  tested; the paired test here is on hit@1). The +0.040 the 300-title tech
+  sample showed did not carry over, the same caution as for its fusion weight.
+- **The first model was the wrong one.** mMiniLM, trained on web search
+  questions, pushes correct answers down: on the general development sample,
+  250 titles the hybrid ranked first lost that place and 46 gained it. Part of
+  the damage came from mixing languages: its scores are not comparable across
+  English and French, and for "advanced bartender" the French overview of food
+  and beverage servers outscored the English overview of bartenders. Scoring
+  only the title's language helped (0.255 to 0.295 alone) but not enough. At
+  its development weights it changes neither test set detectably (p = 0.61
+  and 0.27).
+- **It costs a GPU.** bge scores about 16 pairs a second at 512 tokens on a
+  laptop RTX 5060, and the general test set (about 40,000 pairs) took around
+  two hours; on a CPU mMiniLM alone managed about 7. Reranking is therefore an
+  option (`--rerank`), not the default, and the Docker image does not include
+  it.
+
 ## Limitations
 
 - **Answer quality is not measured.** Generating answers calls the Claude
@@ -436,6 +503,7 @@ titles; results: [dense](results/dense_e5base_en_fr_jobbank_titles.json),
 - [x] Answers generated from retrieved passages, with citations checked
       against the passages sent (`nocrag ask`)
 - [x] HTTP API (FastAPI) and Docker image, smoke-tested in CI
+- [x] Cross-encoder reranking, its weight tuned on the development samples
 - [ ] Faithfulness measured on a set of questions: is each cited claim
       supported by the sentence it cites? Out of scope while the project
       runs at no cost (see [Limitations](#limitations))
