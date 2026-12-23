@@ -1,0 +1,23 @@
+{
+  "benchmark": "benchmarks/jobbank_tech_titles.csv",
+  "baseline": "hybrid",
+  "candidate": "hybrid",
+  "model": "intfloat/multilingual-e5-base",
+  "bm25_weight": 0.5,
+  "candidate_rerank": {
+    "reranker": "BAAI/bge-reranker-v2-m3",
+    "rerank_depth": 20,
+    "rerank_weight": 0.6,
+    "rerank_languages": "match"
+  },
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "cases": 500,
+  "baseline_hit_at_1": 0.296,
+  "candidate_hit_at_1": 0.302,
+  "only_baseline": 20,
+  "only_candidate": 23,
+  "p_value": 0.7607916425613439
+}
