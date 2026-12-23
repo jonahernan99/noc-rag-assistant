@@ -4,7 +4,9 @@
 nothing beyond the standard library; dense and hybrid load an embedding model
 (the ``embeddings`` extra) and cache passage embeddings under the data folder.
 ``--bm25-weight`` sets how much the hybrid trusts BM25 against embeddings;
-``tune`` chooses it on a development benchmark. ``ask`` sends the retrieved
+``tune`` chooses it on a development benchmark. ``--rerank`` reorders the
+first stage's best occupations with a cross-encoder; ``tune --rerank`` chooses
+how much its order counts. ``ask`` sends the retrieved
 passages to Claude (the ``answers`` extra) and prints an answer with citations;
 ``--dry-run`` prints the request without calling the API.
 """
@@ -26,8 +28,9 @@ from nocrag.bm25 import BM25Index, OccupationHit
 from nocrag.chunks import Chunk, build_chunks
 from nocrag.evaluate import as_dict, codes, compare, evaluate
 from nocrag.questions import compare_contexts, context_recall, read_questions
+from nocrag.rerank import DEFAULT_DEPTH, DEFAULT_RERANK_WEIGHT, DEFAULT_RERANKER
 from nocrag.retrievers import RRF_K, Searcher, hybrid_searcher, index_searcher
-from nocrag.tuning import DEFAULT_BM25_WEIGHT, tune_bm25_weight
+from nocrag.tuning import DEFAULT_BM25_WEIGHT, tune_bm25_weight, tune_fusion_weight
 
 EXIT_OK = 0
 EXIT_ERROR = 2
@@ -89,6 +92,36 @@ def _add_retriever(command: argparse.ArgumentParser, *, choose: bool = True) -> 
     )
 
 
+def _add_rerank_settings(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--reranker",
+        default=DEFAULT_RERANKER,
+        help=f"Cross-encoder used by reranking (default: {DEFAULT_RERANKER})",
+    )
+    command.add_argument(
+        "--rerank-depth",
+        type=_positive_int,
+        default=DEFAULT_DEPTH,
+        help=f"First-stage occupations the reranker reorders (default: {DEFAULT_DEPTH})",
+    )
+    command.add_argument(
+        "--rerank-weight",
+        type=_weight,
+        default=DEFAULT_RERANK_WEIGHT,
+        help="Weight of the reranker's order against the first stage's "
+        f"(default: {DEFAULT_RERANK_WEIGHT}, the reranker's order)",
+    )
+
+
+def _add_rerank(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--rerank",
+        action="store_true",
+        help="Rerank the first stage's best occupations with a cross-encoder",
+    )
+    _add_rerank_settings(command)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nocrag", description="Question answering over the NOC 2021 classification."
@@ -107,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--json", action="store_true", help="Print JSON instead of text")
     _add_languages(search, "NOC languages to index")
     _add_retriever(search)
+    _add_rerank(search)
 
     bench = commands.add_parser(
         "benchmark", help="Build a benchmark from employer titles in Job Bank postings"
@@ -134,6 +168,7 @@ def build_parser() -> argparse.ArgumentParser:
     score.add_argument("--out", type=Path, help="Write the scores as JSON")
     _add_languages(score, "NOC languages to index")
     _add_retriever(score)
+    _add_rerank(score)
 
     pair = commands.add_parser(
         "compare", help="Test whether two retrievers differ in hit@1 on a benchmark"
@@ -151,9 +186,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=_weight,
         help="BM25 weight of a hybrid candidate (default: --bm25-weight)",
     )
+    pair.add_argument(
+        "--candidate-rerank",
+        action="store_true",
+        help="Rerank the candidate's best occupations with a cross-encoder",
+    )
     pair.add_argument("--out", type=Path, help="Write the comparison as JSON")
     _add_languages(pair, "NOC languages to index")
     _add_retriever(pair, choose=False)
+    _add_rerank_settings(pair)
 
     tune = commands.add_parser(
         "tune", help="Choose the hybrid's BM25 weight on a development benchmark"
@@ -161,8 +202,20 @@ def build_parser() -> argparse.ArgumentParser:
     tune.add_argument("--benchmark", type=Path, required=True, help="Development benchmark CSV")
     tune.add_argument("--data", type=Path, default=DEFAULT_DATA, help="Folder with the NOC CSVs")
     tune.add_argument("--out", type=Path, help="Write the scores per weight as JSON")
+    tune.add_argument(
+        "--rerank",
+        action="store_true",
+        help="Choose the reranker's weight on top of --first-stage instead of the BM25 weight",
+    )
+    tune.add_argument(
+        "--first-stage",
+        choices=RETRIEVERS,
+        default="hybrid",
+        help="With --rerank: the retriever whose occupations are reranked (default: hybrid)",
+    )
     _add_languages(tune, "NOC languages to index")
     _add_retriever(tune, choose=False)
+    _add_rerank_settings(tune)
 
     ask = commands.add_parser(
         "ask", help="Answer a question from NOC passages, with citations (calls the Claude API)"
@@ -247,17 +300,52 @@ def make_encoder(model: str):
     return E5Encoder(model)
 
 
+def make_scorer(model: str):
+    """The cross-encoder; imported here so retrieval without reranking needs no model."""
+    from nocrag.rerank import CrossEncoderScorer
+
+    return CrossEncoderScorer(model)
+
+
 def make_searcher(
     args: argparse.Namespace,
     chunks: Sequence[Chunk],
     queries: Sequence[str] = (),
     retriever: str | None = None,
+    rerank: bool | None = None,
 ) -> Searcher:
-    """The searcher named by ``retriever`` (default: ``--retriever``).
+    """The searcher named by ``retriever`` (default: ``--retriever``), reranked if
+    ``rerank`` (default: ``--rerank``).
 
-    ``queries`` known in advance are batch-encoded.
+    ``queries`` known in advance are batch-encoded, and batch-scored by the reranker.
     """
     retriever = retriever or args.retriever
+    first_stage = _first_stage(args, chunks, queries, retriever)
+    if rerank is None:
+        rerank = getattr(args, "rerank", False)
+    if not rerank:
+        return first_stage
+    return _reranked(args, chunks, queries, first_stage, args.rerank_weight)
+
+
+def _reranked(
+    args: argparse.Namespace,
+    chunks: Sequence[Chunk],
+    queries: Sequence[str],
+    first_stage: Searcher,
+    weight: float,
+) -> Searcher:
+    from nocrag.rerank import Reranker, prime_reranker, rerank_searcher
+
+    reranker = Reranker(make_scorer(args.reranker), chunks, cache_dir=args.data / "rerank")
+    if queries:
+        prime_reranker(reranker, first_stage, queries, depth=args.rerank_depth)
+    return rerank_searcher(first_stage, reranker, depth=args.rerank_depth, weight=weight)
+
+
+def _first_stage(
+    args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str], retriever: str
+) -> Searcher:
     searchers = []
     if retriever in ("bm25", "hybrid"):
         searchers.append(index_searcher(BM25Index(chunks)))
@@ -393,6 +481,7 @@ def _run_evaluate(args: argparse.Namespace) -> int:
                 if args.retriever == "hybrid"
                 else {}
             ),
+            **(_rerank_settings(args) if args.rerank else {}),
             "languages": languages,
             **as_dict(results),
         }
@@ -413,10 +502,16 @@ def _run_compare(args: argparse.Namespace) -> int:
         settings.model = args.candidate_model
     if args.candidate_bm25_weight is not None:
         settings.bm25_weight = args.candidate_bm25_weight
-    baseline = codes(make_searcher(args, chunks, titles, retriever=args.baseline))
-    candidate = codes(make_searcher(settings, chunks, titles, retriever=args.candidate))
+    baseline = codes(make_searcher(args, chunks, titles, retriever=args.baseline, rerank=False))
+    candidate = codes(
+        make_searcher(
+            settings, chunks, titles, retriever=args.candidate, rerank=args.candidate_rerank
+        )
+    )
     result = compare(cases, baseline, candidate)
     first, second = _label(args, args.baseline), _label(settings, args.candidate)
+    if args.candidate_rerank:
+        second += f" + rerank w={args.rerank_weight}"
     if first == second:
         first, second = f"{first} (baseline)", f"{second} (candidate)"
     print(f"{first} hit@1 {result.baseline_hit_at_1:.3f}")
@@ -445,6 +540,7 @@ def _run_compare(args: argparse.Namespace) -> int:
                 if args.candidate == "hybrid" and settings.bm25_weight != args.bm25_weight
                 else {}
             ),
+            **({"candidate_rerank": _rerank_settings(args)} if args.candidate_rerank else {}),
             "languages": languages,
             **asdict(result),
         }
@@ -469,6 +565,8 @@ def _run_tune(args: argparse.Namespace) -> int:
     languages = list(dict.fromkeys(args.languages))
     _, chunks = load_passages(args.data, languages)
     titles = [case.title for case in cases]
+    if args.rerank:
+        return _tune_rerank(args, cases, chunks, titles, languages)
     bm25 = index_searcher(BM25Index(chunks))
     tuning = tune_bm25_weight(cases, bm25, _dense_searcher(args, chunks, titles))
     print(f"{'bm25 weight':>11} {'hit@1':>7} {'hit@5':>7} {'mrr@10':>7}")
@@ -486,6 +584,52 @@ def _run_tune(args: argparse.Namespace) -> int:
             "best_bm25_weight": tuning.best_weight,
             "by_weight": [
                 {"bm25_weight": weight, **asdict(s)} for weight, s in tuning.scores.items()
+            ],
+        }
+        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return EXIT_OK
+
+
+def _rerank_settings(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "reranker": args.reranker,
+        "rerank_depth": args.rerank_depth,
+        "rerank_weight": args.rerank_weight,
+    }
+
+
+def _tune_rerank(
+    args: argparse.Namespace,
+    cases: Sequence[Any],
+    chunks: Sequence[Chunk],
+    titles: Sequence[str],
+    languages: Sequence[str],
+) -> int:
+    """Choose the reranker's weight against the first stage's order on a development benchmark."""
+    first_stage = make_searcher(args, chunks, titles, retriever=args.first_stage, rerank=False)
+    reranked = _reranked(args, chunks, titles, first_stage, 1.0)
+    tuning = tune_fusion_weight(cases, reranked, first_stage, prefer=DEFAULT_RERANK_WEIGHT)
+    print(f"{'rerank weight':>13} {'hit@1':>7} {'hit@5':>7} {'mrr@10':>7}")
+    for weight, s in tuning.scores.items():
+        mark = "  <- chosen" if weight == tuning.best_weight else ""
+        print(f"{weight:>13.1f} {s.hit_at_1:>7.3f} {s.hit_at_5:>7.3f} {s.mrr_at_10:>7.3f}{mark}")
+    print(f"Best rerank weight: {tuning.best_weight} ({len(cases)} cases)")
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        first = {"first_stage": args.first_stage}
+        if args.first_stage != "bm25":
+            first["model"] = args.model
+        if args.first_stage == "hybrid":
+            first.update(rrf_k=RRF_K, bm25_weight=args.bm25_weight)
+        report = {
+            "benchmark": args.benchmark.as_posix(),
+            **first,
+            "reranker": args.reranker,
+            "rerank_depth": args.rerank_depth,
+            "languages": list(languages),
+            "best_rerank_weight": tuning.best_weight,
+            "by_weight": [
+                {"rerank_weight": weight, **asdict(s)} for weight, s in tuning.scores.items()
             ],
         }
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
