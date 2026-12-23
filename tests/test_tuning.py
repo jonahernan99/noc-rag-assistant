@@ -3,7 +3,7 @@ import pytest
 from nocrag.benchmark import Case
 from nocrag.bm25 import OccupationHit
 from nocrag.chunks import Chunk
-from nocrag.tuning import WEIGHT_GRID, tune_bm25_weight
+from nocrag.tuning import WEIGHT_GRID, tune_bm25_weight, tune_fusion_weight
 
 
 def searcher(answers):
@@ -50,3 +50,12 @@ def test_bad_input_is_rejected():
         tune_bm25_weight([], both, both)
     with pytest.raises(ValueError):
         tune_bm25_weight([case("q", "a")], both, both, weights=[1.5])
+
+
+def test_ties_go_to_the_preferred_weight():
+    # Both retrievers agree, so every weight scores the same.
+    cases = [case("q1", "a")]
+    both = searcher({"q1": ["a", "b"]})
+    assert tune_fusion_weight(cases, both, both).best_weight == 0.5
+    assert tune_fusion_weight(cases, both, both, prefer=1.0).best_weight == 1.0
+    assert tune_fusion_weight(cases, both, both, prefer=0.0).best_weight == 0.0

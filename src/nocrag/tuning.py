@@ -11,6 +11,9 @@ hit@1 wins; ties go to the weight closest to 0.5, so the untuned default is
 kept unless another weight is strictly better. The choice is only fair if
 the sample shares no title with the benchmark the result is reported on (see
 ``nocrag benchmark --exclude``).
+
+``tune_fusion_weight`` is the general form, also used to choose how much the
+reranker's order counts against the first stage's (``nocrag.rerank``).
 """
 
 from __future__ import annotations
@@ -35,21 +38,26 @@ class Tuning:
     best_weight: float
 
 
-def tune_bm25_weight(
+def tune_fusion_weight(
     cases: Sequence[Case],
-    bm25: Searcher,
-    dense: Searcher,
+    first: Searcher,
+    second: Searcher,
     *,
     weights: Sequence[float] = WEIGHT_GRID,
     depth: int = 50,
     rrf_k: int = RRF_K,
+    prefer: float = DEFAULT_BM25_WEIGHT,
 ) -> Tuning:
-    """Score the hybrid at every BM25 weight in ``weights`` and pick the best hit@1."""
+    """Fuse two rankings at every weight of the first in ``weights``; pick the best hit@1.
+
+    Each searcher runs once per case. Ties go to the weight closest to
+    ``prefer``, then to the lower weight.
+    """
     if not cases:
         raise ValueError("Need at least one case to tune on")
     if not weights or any(not 0 <= w <= 1 for w in weights):
         raise ValueError("Weights must be between 0 and 1")
-    rankings = [(bm25(case.title, depth), dense(case.title, depth)) for case in cases]
+    rankings = [(first(case.title, depth), second(case.title, depth)) for case in cases]
     results = {}
     for weight in weights:
         fused = [
@@ -62,8 +70,20 @@ def tune_bm25_weight(
             for pair in rankings
         ]
         results[weight] = score(cases, fused)
-    best = max(
-        results,
-        key=lambda w: (results[w].hit_at_1, -abs(w - DEFAULT_BM25_WEIGHT), -w),
-    )
+    best = max(results, key=lambda w: (results[w].hit_at_1, -abs(w - prefer), -w))
     return Tuning(results, best)
+
+
+def tune_bm25_weight(
+    cases: Sequence[Case],
+    bm25: Searcher,
+    dense: Searcher,
+    *,
+    weights: Sequence[float] = WEIGHT_GRID,
+    depth: int = 50,
+    rrf_k: int = RRF_K,
+) -> Tuning:
+    """Score the hybrid at every BM25 weight in ``weights`` and pick the best hit@1."""
+    return tune_fusion_weight(
+        cases, bm25, dense, weights=weights, depth=depth, rrf_k=rrf_k, prefer=DEFAULT_BM25_WEIGHT
+    )
