@@ -1,0 +1,25 @@
+{
+  "benchmark": "benchmarks/jobbank_titles.csv",
+  "baseline": "hybrid",
+  "candidate": "hybrid",
+  "model": "intfloat/multilingual-e5-base",
+  "bm25_weight": 0.9,
+  "baseline_titles_weight": 1.0,
+  "candidate_titles_weight": 1.0,
+  "candidate_rerank": {
+    "reranker": "BAAI/bge-reranker-v2-m3",
+    "rerank_depth": 20,
+    "rerank_weight": 0.4,
+    "rerank_languages": "match"
+  },
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "cases": 2000,
+  "baseline_hit_at_1": 0.473,
+  "candidate_hit_at_1": 0.492,
+  "only_baseline": 58,
+  "only_candidate": 96,
+  "p_value": 0.0027485762232244857
+}
