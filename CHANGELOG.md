@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0 (2026-12-26)
+
+- `--titles` on `search`, `evaluate`, `ask`, `serve` and `context`: the NOC's
+  example job titles are also searched one entry each (58,734 with each
+  group's own title), every occupation is ranked by its best title with the
+  same retriever, and that ranking is fused with the passages' by weighted
+  RRF (`--titles-weight`, default 0.5). A hit cites the occupation's overview
+  in the matched title's language (`nocrag.titles`).
+- `compare --candidate-titles` and `tune --titles` measure the title search and
+  choose its weight on a development benchmark.
+- The Docker image serves BM25 with titles, still without torch or a model.
+- Result: the tuned e5-base hybrid with titles raises general hit@1 from
+  0.443 to 0.473 (exact McNemar p = 0.002), above the bge reranker, with no
+  change detected on tech titles. BM25 with titles, no model at all, raises
+  BM25 from 0.419 to 0.460 and from 0.252 to 0.292 on tech titles, level with
+  the tuned hybrid.
+
 ## 0.4.0 (2026-12-23)
 
 - `--rerank` on `search` and `evaluate`: a cross-encoder reorders the first
