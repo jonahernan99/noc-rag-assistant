@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 (2026-12-26)
+
+- `tune --rerank --first-stage-titles` chooses the reranker's weight over a
+  first stage that includes the example-title search (at `--titles-weight`).
+- `compare --baseline-titles` adds the title search to the baseline, to test a
+  change on top of it.
+- Result: the bge reranker on the e5-base hybrid with titles raises general
+  hit@1 from 0.473 to 0.492 (exact McNemar p = 0.003), the best so far; tech
+  titles do not move detectably (0.302 to 0.306, p = 0.85).
+
 ## 0.5.0 (2026-12-26)
 
 - `--titles` on `search`, `evaluate`, `ask`, `serve` and `context`: the NOC's
