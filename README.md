@@ -16,7 +16,8 @@ official National Occupational Classification (NOC) 2021.**
 > 20 occupations with a multilingual cross-encoder raises the general score
 > again, to 0.467 (p = 0.006); matching the NOC's 58,734 example titles one by
 > one does better without a cross-encoder (0.473, p = 0.002), and with BM25
-> alone, no model at all, reaches 0.460. `nocrag ask` now
+> alone, no model at all, reaches 0.460. Reranking on top of the titles gives
+> the best score so far, 0.492 (p = 0.003). `nocrag ask` now
 > sends the retrieved passages to Claude and returns an answer whose citations
 > are checked against them, also served over HTTP from a Docker image. The
 > answers themselves are not evaluated: see [Limitations](#limitations).
@@ -533,7 +534,7 @@ nocrag compare --benchmark benchmarks/jobbank_titles.csv --baseline bm25 --candi
 
 (right only with the first / only with the second; the `compare_*titles*` files in [`results/`](results/))
 
-- **Titles give the best general result so far, and the cheapest.** The
+- **Titles beat the reranker on general titles, at a fraction of the cost.** The
   hybrid with titles reaches 0.473 (p = 0.002 against the hybrid alone),
   slightly above the bge reranker's 0.467, without a cross-encoder. Encoding
   the 58,734 titles took 43 seconds on the laptop GPU, once; a query then costs
@@ -558,6 +559,29 @@ nocrag compare --benchmark benchmarks/jobbank_titles.csv --baseline bm25 --candi
 - **Tech titles gain little beyond BM25.** With embeddings the tech result does
   not move detectably (p = 0.70); neighbouring tech occupations share their
   example titles' words as much as their passages'.
+
+**Titles and the reranker together.** The bge reranker can also reorder the
+top 20 occupations of the hybrid with titles. Its weight was chosen on the
+development samples over that first stage (`tune --rerank --first-stage-titles`):
+0.4 for general titles, where it barely moved the development score (0.507 to
+0.512), and 0.5 for tech titles (0.373 to 0.407). Each test set was then scored
+once against the hybrid with titles (`compare --baseline-titles`):
+
+| Benchmark (hit@1, hit@5 in brackets) | Hybrid + titles | **+ bge reranker** | Paired test |
+| --- | ---: | ---: | ---: |
+| All titles (2,000) | 0.473 (0.691) | **0.492 (0.711)** | 58 / 96, p = 0.003 |
+| French-looking titles (601) | 0.522 (0.757) | **0.541 (0.775)** | |
+| English-looking titles (1,399) | 0.452 (0.662) | **0.471 (0.683)** | |
+| Tech titles (500) | 0.302 (0.520) | 0.306 (0.554) | 13 / 15, p = 0.85 |
+
+The two add up on general titles: 0.492 is the best result so far, against
+0.443 for the hybrid alone, with the same gain in both languages. The test
+gain is larger than the development sample suggested, so its exact size is
+less certain than its direction. This is the eleventh paired comparison on the
+general test set; a Bonferroni correction for all eleven still leaves
+p = 0.03. Tech titles still do not move detectably at hit@1. The
+reranker needs a GPU to be practical, so the Docker image keeps BM25 with
+titles.
 
 ## Limitations
 
