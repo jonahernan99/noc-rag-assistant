@@ -14,7 +14,9 @@ official National Occupational Classification (NOC) 2021.**
 > titles, beats keyword search overall (0.419 to 0.443) and on tech titles
 > (0.252 to 0.296), both differences tested on paired cases. Reranking its top
 > 20 occupations with a multilingual cross-encoder raises the general score
-> again, to 0.467 (p = 0.006). `nocrag ask` now
+> again, to 0.467 (p = 0.006); matching the NOC's 58,734 example titles one by
+> one does better without a cross-encoder (0.473, p = 0.002), and with BM25
+> alone, no model at all, reaches 0.460. `nocrag ask` now
 > sends the retrieved passages to Claude and returns an answer whose citations
 > are checked against them, also served over HTTP from a Docker image. The
 > answers themselves are not evaluated: see [Limitations](#limitations).
@@ -62,6 +64,14 @@ nocrag search "it support level 1-2" --retriever hybrid
 which is why it ranks first. A French query is answered from the French text
 of the same unit groups. `--json` prints the full cited passages, and
 `--languages en` limits the index to English.
+
+`--titles` also matches the query against the NOC's example titles one by
+one and fuses that ranking with the passages' (no extra model; `--titles-weight`
+sets its share, 0.5 by default):
+
+```bash
+nocrag search "kitchen staff" -k 3 --titles
+```
 
 `--rerank` reorders the first stage's 20 best occupations with a
 cross-encoder, which reads the query and each occupation's overview together
@@ -163,8 +173,9 @@ with 502 and the list of problems, rather than returned as if it were cited.
 Without credentials, `/ask` answers 502 with how to sign in; without the
 `answers` extra it serves only dry runs (503 otherwise).
 
-The Docker image bakes in the NOC files and serves BM25, so it needs neither
-torch nor an embedding model:
+The Docker image bakes in the NOC files and serves BM25 with the example-title
+search (`--titles --titles-weight 0.5`), so it needs neither torch nor an
+embedding model:
 
 ```bash
 docker build -t noc-rag-assistant .
@@ -204,7 +215,11 @@ CI builds the image on every push, starts it and calls each endpoint.
    rankings with reciprocal rank fusion (RRF), which uses ranks only, so the
    two kinds of scores need no calibration. The RRF constant is the
    published default (60), not tuned on the benchmark.
-5. **Answer with citations** (`nocrag.answer`). Every passage of the top
+5. **Match the example titles** (`nocrag.titles`). `--titles` also indexes
+   the 58,734 example titles one entry each, ranks every occupation by its
+   best title with the same retriever, and fuses that ranking with the
+   passages' by weighted RRF; the hit cites the occupation's overview.
+6. **Answer with citations** (`nocrag.answer`). Every passage of the top
    occupations, not only the one that matched, goes to Claude as a
    [search result](https://platform.claude.com/docs/en/build-with-claude/search-results)
    block: a question about education can match an occupation through its
@@ -473,6 +488,77 @@ and the `compare_*rerank*` files in [`results/`](results/))
   option (`--rerank`), not the default, and the Docker image does not include
   it.
 
+### Matching the example titles
+
+Each unit group lists the job titles it covers: 27,935 in English and 29,767
+in French. The passages already contain them, but inside the overview, where a
+short employer title competes with the definition and dozens of other titles,
+and where one embedding stands for all of them. `--titles` also searches the
+titles one entry at a time (58,734 entries with each group's own title), ranks
+each occupation by its best-matching title and fuses that ranking with the
+passages' by weighted RRF ([`nocrag.titles`](src/nocrag/titles.py)). The title
+search uses the same retriever as the passages; the hit still cites the
+occupation's overview in the matched title's language. Only 1% of the
+benchmark titles are literally a NOC example title, so this is not an exact
+lookup. The weight was chosen on the development samples and each test set
+scored once, as before:
+
+```bash
+nocrag tune --titles --first-stage bm25 --benchmark benchmarks/jobbank_titles_dev.csv
+nocrag compare --benchmark benchmarks/jobbank_titles.csv --baseline bm25 --candidate bm25 \
+  --candidate-titles --titles-weight 0.5
+```
+
+| Development sample (hit@1) | Passages only | Best titles weight | Titles only |
+| --- | ---: | ---: | ---: |
+| General, BM25 | 0.440 | **0.5 (0.487)** | 0.460 |
+| Tech, BM25 | 0.300 | **0.6 (0.330)** | 0.290 |
+| General, tuned hybrid (e5-base) | 0.459 | **1.0 (0.507)** | 0.507 |
+| Tech, tuned hybrid (e5-base) | 0.353 | **0.5 (0.373)** | 0.340 |
+
+([`tune_titles_*`](results/) files). On the test sets (hit@1, hit@5 in brackets):
+
+| Benchmark | BM25 | **BM25 + titles** | Tuned hybrid | **Hybrid + titles** | + bge reranker (above) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All titles (2,000) | 0.419 (0.650) | **0.460 (0.675)** | 0.443 (0.670) | **0.473 (0.691)** | 0.467 (0.691) |
+| French-looking titles (601) | 0.469 (0.704) | 0.486 (0.725) | 0.484 (0.710) | **0.522 (0.757)** | 0.511 (0.737) |
+| English-looking titles (1,399) | 0.397 (0.627) | 0.449 (0.653) | 0.425 (0.652) | **0.452 (0.662)** | 0.447 (0.671) |
+| Tech titles (500) | 0.252 (0.494) | **0.292 (0.522)** | 0.296 (0.486) | 0.302 (0.520) | 0.302 (0.536) |
+
+| Paired test on hit@1 (exact McNemar) | All titles | Tech titles |
+| --- | ---: | ---: |
+| BM25 + titles vs. BM25 | 153 / 71, p < 0.001 | 47 / 27, p = 0.03 |
+| Hybrid + titles vs. tuned hybrid | 220 / 160, p = 0.002 | 15 / 12, p = 0.70 |
+| BM25 + titles vs. tuned hybrid | 134 / 100, p = 0.03 | 33 / 35, p = 0.90 |
+
+(right only with the first / only with the second; the `compare_*titles*` files in [`results/`](results/))
+
+- **Titles give the best general result so far, and the cheapest.** The
+  hybrid with titles reaches 0.473 (p = 0.002 against the hybrid alone),
+  slightly above the bge reranker's 0.467, without a cross-encoder. Encoding
+  the 58,734 titles took 43 seconds on the laptop GPU, once; a query then costs
+  one embedding, as before. Most of the gain is on French titles (0.484 to
+  0.522).
+- **No model is needed for most of it.** BM25 with titles beats BM25 on both
+  test sets and scores as well as the tuned embedding hybrid: 0.460 against
+  0.443 on all titles and 0.292 against 0.296 on tech titles. That is the
+  third test on each set, so its p = 0.03 is suggestive rather than
+  conclusive. The Docker image now serves BM25 with titles: still no torch, no
+  model download, and about one second more to start.
+- **Why it works, and where it fails.** From a random sample of the titles it
+  changed: "kitchen cabinet installer & helpers" went to kitchen helpers
+  through the overview and goes to installers through the titles; "dietary
+  aide" now reaches food counter attendants and kitchen helpers, and
+  "materials testing technician" civil engineering technologists. It also
+  breaks cases: "technicien.ne mécanique automobile" matches mechanical
+  engineering technologists instead of automotive mechanics, and "secrétaire
+  dentaire" matches denturists. Some changes only swap one doubtful label for
+  another: "hotel housekeeper" is labelled executive housekeeper and now
+  matches light duty cleaners.
+- **Tech titles gain little beyond BM25.** With embeddings the tech result does
+  not move detectably (p = 0.70); neighbouring tech occupations share their
+  example titles' words as much as their passages'.
+
 ## Limitations
 
 - **Answer quality is not measured.** Generating answers calls the Claude
@@ -504,6 +590,8 @@ and the `compare_*rerank*` files in [`results/`](results/))
       against the passages sent (`nocrag ask`)
 - [x] HTTP API (FastAPI) and Docker image, smoke-tested in CI
 - [x] Cross-encoder reranking, its weight tuned on the development samples
+- [x] Example-title search fused with the passages, its weight tuned on the
+      development samples, served by the Docker image
 - [ ] Faithfulness measured on a set of questions: is each cited claim
       supported by the sentence it cites? Out of scope while the project
       runs at no cost (see [Limitations](#limitations))
