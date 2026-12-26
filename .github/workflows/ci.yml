@@ -39,7 +39,7 @@ jobs:
           curl -fsS --retry 30 --retry-all-errors --retry-delay 2 -o health.json \
             http://127.0.0.1:8000/health
           cat health.json
-          python -c "import json; h = json.load(open('health.json')); assert h['answers'] and h['occupations'] == 516, h"
+          python -c "import json; h = json.load(open('health.json')); assert h['answers'] and h['occupations'] == 516 and h['retriever'] == 'bm25 + titles w=0.5', h"
       - name: Search
         run: |
           curl -fsS -o search.json "http://127.0.0.1:8000/search?q=machine+learning+engineer&k=3"
