@@ -1,0 +1,16 @@
+{
+  "benchmark": "benchmarks/jobbank_tech_titles.csv",
+  "baseline": "bm25",
+  "candidate": "bm25",
+  "candidate_titles_weight": 0.6,
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "cases": 500,
+  "baseline_hit_at_1": 0.252,
+  "candidate_hit_at_1": 0.292,
+  "only_baseline": 27,
+  "only_candidate": 47,
+  "p_value": 0.026516832550684835
+}
