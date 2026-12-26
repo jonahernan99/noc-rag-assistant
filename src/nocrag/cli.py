@@ -6,9 +6,11 @@ nothing beyond the standard library; dense and hybrid load an embedding model
 ``--bm25-weight`` sets how much the hybrid trusts BM25 against embeddings;
 ``tune`` chooses it on a development benchmark. ``--rerank`` reorders the
 first stage's best occupations with a cross-encoder; ``tune --rerank`` chooses
-how much its order counts. ``ask`` sends the retrieved
-passages to Claude (the ``answers`` extra) and prints an answer with citations;
-``--dry-run`` prints the request without calling the API.
+how much its order counts. ``--titles`` adds a search over the NOC's example job
+titles, one entry each, to the fusion; ``tune --titles`` chooses its weight.
+``ask`` sends the retrieved passages to Claude (the ``answers`` extra) and
+prints an answer with citations; ``--dry-run`` prints the request without
+calling the API.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from nocrag.rerank import (
     LANGUAGE_MODES,
 )
 from nocrag.retrievers import RRF_K, Searcher, hybrid_searcher, index_searcher
+from nocrag.titles import title_entries, title_searcher
 from nocrag.tuning import DEFAULT_BM25_WEIGHT, tune_bm25_weight, tune_fusion_weight
 
 EXIT_OK = 0
@@ -44,6 +47,8 @@ DEFAULT_DATA = Path("data")
 LANGUAGES = tuple(noc.SCHEMAS)
 RETRIEVERS = ("bm25", "dense", "hybrid")
 DEFAULT_MODEL = "intfloat/multilingual-e5-small"
+#: Weight of the example-title search against the passages when --titles is on.
+DEFAULT_TITLES_WEIGHT = 0.5
 
 
 def _positive_int(value: str) -> int:
@@ -95,6 +100,20 @@ def _add_retriever(command: argparse.ArgumentParser, *, choose: bool = True) -> 
         default=DEFAULT_BM25_WEIGHT,
         help="Hybrid only: weight of BM25 in the fusion, embeddings get the rest "
         f"(default: {DEFAULT_BM25_WEIGHT}, plain RRF)",
+    )
+    if choose:
+        command.add_argument(
+            "--titles",
+            action="store_true",
+            help="Also search the NOC's example job titles one by one, with the same retriever, "
+            "and fuse that ranking with the passages'",
+        )
+    command.add_argument(
+        "--titles-weight",
+        type=_weight,
+        default=DEFAULT_TITLES_WEIGHT,
+        help="Weight of the example-title search in the fusion, passages get the rest "
+        f"(default: {DEFAULT_TITLES_WEIGHT})",
     )
 
 
@@ -200,6 +219,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="BM25 weight of a hybrid candidate (default: --bm25-weight)",
     )
     pair.add_argument(
+        "--candidate-titles",
+        action="store_true",
+        help="Add the example-title search to the candidate (weight: --titles-weight)",
+    )
+    pair.add_argument(
         "--candidate-rerank",
         action="store_true",
         help="Rerank the candidate's best occupations with a cross-encoder",
@@ -221,10 +245,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Choose the reranker's weight on top of --first-stage instead of the BM25 weight",
     )
     tune.add_argument(
+        "--titles",
+        action="store_true",
+        help="Choose the weight of the example-title search against --first-stage's passages "
+        "instead of the BM25 weight",
+    )
+    tune.add_argument(
         "--first-stage",
         choices=RETRIEVERS,
         default="hybrid",
-        help="With --rerank: the retriever whose occupations are reranked (default: hybrid)",
+        help="With --rerank or --titles: the retriever whose occupations are reranked, or that "
+        "searches passages and titles (default: hybrid)",
     )
     _add_languages(tune, "NOC languages to index")
     _add_retriever(tune, choose=False)
@@ -298,6 +329,15 @@ def load_passages(
     return next(iter(by_language.values())), chunks
 
 
+def load_titles(data: Path, languages: Sequence[str]) -> list[Chunk]:
+    """Every language's example job titles, one entry each."""
+    return [
+        entry
+        for occupations in load_occupations(data, languages).values()
+        for entry in title_entries(occupations.values())
+    ]
+
+
 def load_index(
     data: Path, languages: Sequence[str] = ("en",)
 ) -> tuple[dict[str, noc.Occupation], BM25Index]:
@@ -326,14 +366,17 @@ def make_searcher(
     queries: Sequence[str] = (),
     retriever: str | None = None,
     rerank: bool | None = None,
+    titles: bool | None = None,
 ) -> Searcher:
-    """The searcher named by ``retriever`` (default: ``--retriever``), reranked if
-    ``rerank`` (default: ``--rerank``).
+    """The searcher named by ``retriever`` (default: ``--retriever``), with the example-title
+    search if ``titles`` (default: ``--titles``), reranked if ``rerank`` (default: ``--rerank``).
 
     ``queries`` known in advance are batch-encoded, and batch-scored by the reranker.
     """
     retriever = retriever or args.retriever
-    first_stage = _first_stage(args, chunks, queries, retriever)
+    if titles is None:
+        titles = getattr(args, "titles", False)
+    first_stage = _first_stage(args, chunks, queries, retriever, titles=titles)
     if rerank is None:
         rerank = getattr(args, "rerank", False)
     if not rerank:
@@ -362,13 +405,53 @@ def _reranked(
 
 
 def _first_stage(
-    args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str], retriever: str
+    args: argparse.Namespace,
+    chunks: Sequence[Chunk],
+    queries: Sequence[str],
+    retriever: str,
+    *,
+    titles: bool = False,
+) -> Searcher:
+    """Passages searched by ``retriever``, fused with the example-title search if ``titles``."""
+    encoder = make_encoder(args.model) if retriever in ("dense", "hybrid") else None
+    passages = _passage_searcher(args, chunks, queries, retriever, encoder)
+    if not titles:
+        return passages
+    title_stage = _title_stage(args, chunks, queries, retriever, encoder)
+    weight = args.titles_weight
+    return hybrid_searcher([title_stage, passages], weights=(weight, 1 - weight))
+
+
+def _title_stage(
+    args: argparse.Namespace,
+    chunks: Sequence[Chunk],
+    queries: Sequence[str],
+    retriever: str,
+    encoder: Any = None,
+) -> Searcher:
+    """The example titles searched by ``retriever``; a hybrid fuses both searches equally."""
+    entries = load_titles(args.data, list(dict.fromkeys(args.languages)))
+    searchers = []
+    if retriever in ("bm25", "hybrid"):
+        searchers.append(title_searcher(BM25Index(entries), chunks))
+    if retriever in ("dense", "hybrid"):
+        searchers.append(title_searcher(_dense_index(args, entries, queries, encoder), chunks))
+    # --bm25-weight was tuned for passages, not titles, so both title searches count alike.
+    return searchers[0] if len(searchers) == 1 else hybrid_searcher(searchers)
+
+
+def _passage_searcher(
+    args: argparse.Namespace,
+    chunks: Sequence[Chunk],
+    queries: Sequence[str],
+    retriever: str,
+    encoder: Any = None,
 ) -> Searcher:
     searchers = []
     if retriever in ("bm25", "hybrid"):
         searchers.append(index_searcher(BM25Index(chunks)))
     if retriever in ("dense", "hybrid"):
-        searchers.append(_dense_searcher(args, chunks, queries))
+        searchers.append(_dense_searcher(args, chunks, queries, encoder))
     if len(searchers) == 1:
         return searchers[0]
     weight = args.bm25_weight
@@ -390,13 +473,22 @@ def _passage_index(args: argparse.Namespace, chunks: Sequence[Chunk], queries: S
     return None
 
 
-def _dense_searcher(args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str]):
+def _dense_index(
+    args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str], encoder: Any = None
+):
     from nocrag.dense import DenseIndex
 
     cache = args.cache if args.cache is not None else args.data / "embeddings"
-    dense = DenseIndex.build(chunks, make_encoder(args.model), cache_dir=cache)
+    encoder = encoder if encoder is not None else make_encoder(args.model)
+    dense = DenseIndex.build(chunks, encoder, cache_dir=cache)
     dense.precompute_queries(queries)
-    return index_searcher(dense)
+    return dense
+
+
+def _dense_searcher(
+    args: argparse.Namespace, chunks: Sequence[Chunk], queries: Sequence[str], encoder: Any = None
+):
+    return index_searcher(_dense_index(args, chunks, queries, encoder))
 
 
 def _snippet(text: str, width: int = 160) -> str:
@@ -499,6 +591,7 @@ def _run_evaluate(args: argparse.Namespace) -> int:
                 if args.retriever == "hybrid"
                 else {}
             ),
+            **({"titles_weight": args.titles_weight} if args.titles else {}),
             **(_rerank_settings(args) if args.rerank else {}),
             "languages": languages,
             **as_dict(results),
@@ -520,14 +613,23 @@ def _run_compare(args: argparse.Namespace) -> int:
         settings.model = args.candidate_model
     if args.candidate_bm25_weight is not None:
         settings.bm25_weight = args.candidate_bm25_weight
-    baseline = codes(make_searcher(args, chunks, titles, retriever=args.baseline, rerank=False))
+    baseline = codes(
+        make_searcher(args, chunks, titles, retriever=args.baseline, rerank=False, titles=False)
+    )
     candidate = codes(
         make_searcher(
-            settings, chunks, titles, retriever=args.candidate, rerank=args.candidate_rerank
+            settings,
+            chunks,
+            titles,
+            retriever=args.candidate,
+            rerank=args.candidate_rerank,
+            titles=args.candidate_titles,
         )
     )
     result = compare(cases, baseline, candidate)
     first, second = _label(args, args.baseline), _label(settings, args.candidate)
+    if args.candidate_titles:
+        second += f" + titles w={args.titles_weight}"
     if args.candidate_rerank:
         second += f" + rerank w={args.rerank_weight}"
     if first == second:
@@ -558,6 +660,7 @@ def _run_compare(args: argparse.Namespace) -> int:
                 if args.candidate == "hybrid" and settings.bm25_weight != args.bm25_weight
                 else {}
             ),
+            **({"candidate_titles_weight": args.titles_weight} if args.candidate_titles else {}),
             **({"candidate_rerank": _rerank_settings(args)} if args.candidate_rerank else {}),
             "languages": languages,
             **asdict(result),
@@ -583,8 +686,12 @@ def _run_tune(args: argparse.Namespace) -> int:
     languages = list(dict.fromkeys(args.languages))
     _, chunks = load_passages(args.data, languages)
     titles = [case.title for case in cases]
+    if args.rerank and args.titles:
+        raise ValueError("tune chooses one weight at a time: give --rerank or --titles")
     if args.rerank:
         return _tune_rerank(args, cases, chunks, titles, languages)
+    if args.titles:
+        return _tune_titles(args, cases, chunks, titles, languages)
     bm25 = index_searcher(BM25Index(chunks))
     tuning = tune_bm25_weight(cases, bm25, _dense_searcher(args, chunks, titles))
     print(f"{'bm25 weight':>11} {'hit@1':>7} {'hit@5':>7} {'mrr@10':>7}")
@@ -650,6 +757,44 @@ def _tune_rerank(
             "best_rerank_weight": tuning.best_weight,
             "by_weight": [
                 {"rerank_weight": weight, **asdict(s)} for weight, s in tuning.scores.items()
+            ],
+        }
+        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return EXIT_OK
+
+
+def _tune_titles(
+    args: argparse.Namespace,
+    cases: Sequence[Any],
+    chunks: Sequence[Chunk],
+    titles: Sequence[str],
+    languages: Sequence[str],
+) -> int:
+    """Choose the example-title search's weight against the passages on a development benchmark."""
+    retriever = args.first_stage
+    encoder = make_encoder(args.model) if retriever in ("dense", "hybrid") else None
+    passages = _passage_searcher(args, chunks, titles, retriever, encoder)
+    title_stage = _title_stage(args, chunks, titles, retriever, encoder)
+    tuning = tune_fusion_weight(cases, title_stage, passages, prefer=DEFAULT_TITLES_WEIGHT)
+    print(f"{'titles weight':>13} {'hit@1':>7} {'hit@5':>7} {'mrr@10':>7}")
+    for weight, s in tuning.scores.items():
+        mark = "  <- chosen" if weight == tuning.best_weight else ""
+        print(f"{weight:>13.1f} {s.hit_at_1:>7.3f} {s.hit_at_5:>7.3f} {s.mrr_at_10:>7.3f}{mark}")
+    print(f"Best titles weight: {tuning.best_weight} ({len(cases)} cases)")
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        first = {"first_stage": retriever}
+        if retriever != "bm25":
+            first["model"] = args.model
+        if retriever == "hybrid":
+            first.update(rrf_k=RRF_K, bm25_weight=args.bm25_weight)
+        report = {
+            "benchmark": args.benchmark.as_posix(),
+            **first,
+            "languages": list(languages),
+            "best_titles_weight": tuning.best_weight,
+            "by_weight": [
+                {"titles_weight": weight, **asdict(s)} for weight, s in tuning.scores.items()
             ],
         }
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -733,13 +878,16 @@ def build_app(args: argparse.Namespace):
 
     occupations, chunks = load_passages(args.data, args.languages)
     answers = importlib.util.find_spec("anthropic") is not None
+    label = _label(args, args.retriever)
+    if args.titles:
+        label += f" + titles w={args.titles_weight}"
     return create_app(
         occupations,
         chunks,
         make_searcher(args, chunks),
         ask=ask_claude if answers else None,
         model=args.claude_model,
-        retriever=_label(args, args.retriever),
+        retriever=label,
     )
 
 

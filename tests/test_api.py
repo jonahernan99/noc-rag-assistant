@@ -184,3 +184,12 @@ def test_serve_without_the_api_extra_explains_it(data_dir, monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "uvicorn", None)
     assert cli.main(["serve", "--data", str(data_dir)]) == cli.EXIT_ERROR
     assert '"api" extra' in capsys.readouterr().err
+
+
+def test_build_app_names_the_title_search_it_serves(data_dir, monkeypatch):
+    monkeypatch.setattr(cli.importlib.util, "find_spec", lambda name: None)
+    args = _serve_args(data_dir, "--titles", "--titles-weight", "0.7")
+    client = TestClient(cli.build_app(args))
+    assert client.get("/health").json()["retriever"] == "bm25 + titles w=0.7"
+    hits = client.get("/search", params={"q": "kitchen helper", "k": 1}).json()
+    assert hits[0]["code"] == "65201"
