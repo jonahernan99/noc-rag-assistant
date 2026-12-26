@@ -86,6 +86,21 @@ def test_evaluate_and_compare_record_the_titles_weight(data_dir, kitchen_titles,
     assert (saved["baseline_hit_at_1"], saved["only_baseline"]) == (1.0, 2)
 
 
+def test_compare_can_give_the_baseline_titles(data_dir, kitchen_titles, tmp_path, capsys):
+    bench = tmp_path / "bench.csv"
+    bench.write_text(BENCH, encoding="utf-8")
+    report = tmp_path / "compare.json"
+    args = ["compare", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
+    args += ["--baseline", "bm25", "--candidate", "bm25", "--baseline-titles"]
+    assert main([*args, "--titles-weight", "1"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "bm25 + titles w=1.0 hit@1 0.000" in out
+    assert "bm25 hit@1 1.000" in out
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert saved["baseline_titles_weight"] == 1.0 and "candidate_titles_weight" not in saved
+    assert (saved["only_baseline"], saved["only_candidate"]) == (0, 2)
+
+
 def test_tune_chooses_the_titles_weight(data_dir, kitchen_titles, tmp_path, capsys):
     bench = tmp_path / "bench.csv"
     bench.write_text(BENCH, encoding="utf-8")

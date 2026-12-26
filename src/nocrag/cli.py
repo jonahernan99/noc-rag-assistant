@@ -219,6 +219,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="BM25 weight of a hybrid candidate (default: --bm25-weight)",
     )
     pair.add_argument(
+        "--baseline-titles",
+        action="store_true",
+        help="Add the example-title search to the baseline (weight: --titles-weight)",
+    )
+    pair.add_argument(
         "--candidate-titles",
         action="store_true",
         help="Add the example-title search to the candidate (weight: --titles-weight)",
@@ -619,7 +624,14 @@ def _run_compare(args: argparse.Namespace) -> int:
     if args.candidate_bm25_weight is not None:
         settings.bm25_weight = args.candidate_bm25_weight
     baseline = codes(
-        make_searcher(args, chunks, titles, retriever=args.baseline, rerank=False, titles=False)
+        make_searcher(
+            args,
+            chunks,
+            titles,
+            retriever=args.baseline,
+            rerank=False,
+            titles=args.baseline_titles,
+        )
     )
     candidate = codes(
         make_searcher(
@@ -633,6 +645,8 @@ def _run_compare(args: argparse.Namespace) -> int:
     )
     result = compare(cases, baseline, candidate)
     first, second = _label(args, args.baseline), _label(settings, args.candidate)
+    if args.baseline_titles:
+        first += f" + titles w={args.titles_weight}"
     if args.candidate_titles:
         second += f" + titles w={args.titles_weight}"
     if args.candidate_rerank:
@@ -665,6 +679,7 @@ def _run_compare(args: argparse.Namespace) -> int:
                 if args.candidate == "hybrid" and settings.bm25_weight != args.bm25_weight
                 else {}
             ),
+            **({"baseline_titles_weight": args.titles_weight} if args.baseline_titles else {}),
             **({"candidate_titles_weight": args.titles_weight} if args.candidate_titles else {}),
             **({"candidate_rerank": _rerank_settings(args)} if args.candidate_rerank else {}),
             "languages": languages,
