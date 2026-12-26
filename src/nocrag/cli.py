@@ -257,6 +257,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --rerank or --titles: the retriever whose occupations are reranked, or that "
         "searches passages and titles (default: hybrid)",
     )
+    tune.add_argument(
+        "--first-stage-titles",
+        action="store_true",
+        help="With --rerank: add the example-title search to the first stage, at --titles-weight",
+    )
     _add_languages(tune, "NOC languages to index")
     _add_retriever(tune, choose=False)
     _add_rerank_settings(tune)
@@ -688,6 +693,8 @@ def _run_tune(args: argparse.Namespace) -> int:
     titles = [case.title for case in cases]
     if args.rerank and args.titles:
         raise ValueError("tune chooses one weight at a time: give --rerank or --titles")
+    if args.first_stage_titles and not args.rerank:
+        raise ValueError("--first-stage-titles needs --rerank (use --titles-weight elsewhere)")
     if args.rerank:
         return _tune_rerank(args, cases, chunks, titles, languages)
     if args.titles:
@@ -732,7 +739,14 @@ def _tune_rerank(
     languages: Sequence[str],
 ) -> int:
     """Choose the reranker's weight against the first stage's order on a development benchmark."""
-    first_stage = make_searcher(args, chunks, titles, retriever=args.first_stage, rerank=False)
+    first_stage = make_searcher(
+        args,
+        chunks,
+        titles,
+        retriever=args.first_stage,
+        rerank=False,
+        titles=args.first_stage_titles,
+    )
     reranked = _reranked(args, chunks, titles, first_stage, 1.0)
     tuning = tune_fusion_weight(cases, reranked, first_stage, prefer=DEFAULT_RERANK_WEIGHT)
     print(f"{'rerank weight':>13} {'hit@1':>7} {'hit@5':>7} {'mrr@10':>7}")
@@ -747,6 +761,8 @@ def _tune_rerank(
             first["model"] = args.model
         if args.first_stage == "hybrid":
             first.update(rrf_k=RRF_K, bm25_weight=args.bm25_weight)
+        if args.first_stage_titles:
+            first["titles_weight"] = args.titles_weight
         report = {
             "benchmark": args.benchmark.as_posix(),
             **first,

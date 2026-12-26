@@ -111,6 +111,38 @@ def test_tune_takes_one_weight_at_a_time(data_dir, tmp_path, capsys):
     assert "one weight at a time" in capsys.readouterr().err
 
 
+def test_tune_reranks_a_first_stage_with_titles(
+    data_dir, kitchen_titles, monkeypatch, tmp_path, capsys
+):
+    class Indifferent:
+        name = "test/indifferent"
+
+        def score(self, pairs):
+            return [0.0 for _ in pairs]
+
+    monkeypatch.setattr(cli, "make_scorer", lambda model: Indifferent())
+    bench = tmp_path / "bench.csv"
+    bench.write_text(BENCH, encoding="utf-8")
+    report = tmp_path / "tune.json"
+    args = ["tune", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
+    args += ["--rerank", "--first-stage", "bm25", "--first-stage-titles", "--titles-weight", "1"]
+    assert main(args) == EXIT_OK
+    saved = json.loads(report.read_text(encoding="utf-8"))
+    assert saved["first_stage"] == "bm25" and saved["titles_weight"] == 1.0
+    # The first stage is the title search alone, which puts kitchen helpers first.
+    by_weight = {row["rerank_weight"]: row["hit_at_1"] for row in saved["by_weight"]}
+    assert by_weight[0.0] == 0.0
+    assert len(kitchen_titles) == 1
+
+
+def test_first_stage_titles_needs_rerank(data_dir, tmp_path, capsys):
+    bench = tmp_path / "bench.csv"
+    bench.write_text(BENCH, encoding="utf-8")
+    args = ["tune", "--benchmark", str(bench), "--data", str(data_dir), "--first-stage-titles"]
+    assert main(args) == EXIT_ERROR
+    assert "needs --rerank" in capsys.readouterr().err
+
+
 def test_titles_stage_hits_are_occupation_hits(data_dir):
     entries = cli.load_titles(data_dir, ["en"])
     assert entries and all(e.language == "en" for e in entries)
