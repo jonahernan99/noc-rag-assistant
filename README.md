@@ -16,8 +16,12 @@ official National Occupational Classification (NOC) 2021.**
 > 20 occupations with a multilingual cross-encoder raises the general score
 > again, to 0.467 (p = 0.006); matching the NOC's 58,734 example titles one by
 > one does better without a cross-encoder (0.473, p = 0.002), and with BM25
-> alone, no model at all, reaches 0.460. Reranking on top of the titles gives
-> the best score so far, 0.492 (p = 0.003). `nocrag ask` now
+> alone, no model at all, reaches 0.460. Reranking on top of the titles scored
+> 0.492 (p = 0.003), but that gain did not hold on 1,300 new titles from
+> November 2026, scored once with a plan written beforehand: there the hybrid
+> and BM25 with titles were confirmed on general titles, the reranker added
+> nothing, and no gain on tech titles was confirmed
+> ([details](#confirming-on-new-titles)). `nocrag ask` now
 > sends the retrieved passages to Claude and returns an answer whose citations
 > are checked against them, also served over HTTP from a Docker image. The
 > answers themselves are not evaluated: see [Limitations](#limitations).
@@ -574,14 +578,77 @@ once against the hybrid with titles (`compare --baseline-titles`):
 | English-looking titles (1,399) | 0.452 (0.662) | **0.471 (0.683)** | |
 | Tech titles (500) | 0.302 (0.520) | 0.306 (0.554) | 13 / 15, p = 0.85 |
 
-The two add up on general titles: 0.492 is the best result so far, against
+The two add up on general titles: 0.492 was the best test result, against
 0.443 for the hybrid alone, with the same gain in both languages. The test
 gain is larger than the development sample suggested, so its exact size is
 less certain than its direction. This is the eleventh paired comparison on the
 general test set; a Bonferroni correction for all eleven still leaves
 p = 0.03. Tech titles still do not move detectably at hit@1. The
 reranker needs a GPU to be practical, so the Docker image keeps BM25 with
-titles.
+titles. The gain did not repeat on new titles (next section).
+
+### Confirming on new titles
+
+By this point the general test set had been scored in 11 comparisons and
+every setting had been chosen with earlier test results in view, so the best
+test scores are likely to flatter. Two new files of employer titles from
+November 2026, a month no other file used and sharing no title with them
+(1,000 general and 300 tech titles,
+[`benchmarks/`](benchmarks/README.md#confirmation-sets-november-2026)), were
+scored once with the settings already chosen. The eight comparisons and the
+rule for calling one confirmed (same direction, Holm-adjusted p below 0.05
+over all eight) were committed before either file was scored
+([`2388e72`](https://github.com/jonahernan99/noc-rag-assistant/commit/2388e72)).
+
+```bash
+nocrag benchmark --jobbank path/to/jobbank --months 2026-11 --out benchmarks/jobbank_titles_2026_11.csv \
+  --sample 1000 --seed 2 --exclude benchmarks/jobbank_titles.csv benchmarks/jobbank_tech_titles.csv \
+  benchmarks/jobbank_titles_dev.csv benchmarks/jobbank_tech_titles_dev.csv
+nocrag compare --benchmark benchmarks/jobbank_titles_2026_11.csv --baseline bm25 --candidate bm25 \
+  --candidate-titles --titles-weight 0.5 --out results/compare_bm25_titles_w05_jobbank_titles_2026_11.json
+nocrag holm results/compare_*_2026_11.json
+```
+
+| November 2026 (hit@1, hit@5 in brackets) | BM25 | BM25 + titles | Tuned hybrid | Hybrid + titles | + bge reranker |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All titles (1,000) | 0.440 (0.664) | 0.498 (0.692) | 0.476 (0.694) | **0.511** (0.714) | 0.510 (**0.730**) |
+| French-looking titles (263) | 0.418 (0.639) | 0.456 (0.688) | 0.456 (0.688) | **0.490** (0.726) | 0.483 (**0.745**) |
+| English-looking titles (737) | 0.448 (0.673) | 0.513 (0.693) | 0.483 (0.696) | 0.518 (0.710) | **0.520 (0.725)** |
+| Tech titles (300) | 0.287 (**0.520**) | 0.293 (0.497) | 0.303 (0.503) | 0.310 (0.500) | **0.317** (0.513) |
+
+| Planned comparison (hit@1) | All titles | Holm p | Tech titles | Holm p | Confirmed |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Tuned hybrid vs. BM25 | 7 / 43, p < 0.001 | < 0.001 | 9 / 14, p = 0.41 | 1 | general only |
+| Hybrid + titles vs. tuned hybrid | 70 / 105, p = 0.010 | 0.060 | 8 / 10, p = 0.82 | 1 | no |
+| + bge reranker vs. hybrid + titles | 30 / 29, p = 1 | 1 | 10 / 12, p = 0.83 | 1 | no |
+| BM25 + titles vs. BM25 | 30 / 88, p < 0.001 | < 0.001 | 14 / 16, p = 0.86 | 1 | general only |
+
+(right only with the first / only with the second; the `*_2026_11.json` files in
+[`results/`](results/), Holm's correction in
+[`holm_confirmation_2026_11.json`](results/holm_confirmation_2026_11.json))
+
+- **Two results hold on general titles.** Embeddings in the tuned hybrid beat
+  BM25 (0.440 to 0.476), and the example titles beat BM25 without any model
+  (0.440 to 0.498), both with adjusted p below 0.001.
+- **Titles on top of the hybrid: same gain, not confirmed.** Hit@1 rises by
+  3.5 points (0.476 to 0.511), close to the test set's 3.0, but with half as
+  many titles the adjusted p is 0.06: probably real, not yet shown.
+- **The reranker's gain did not repeat.** On top of the hybrid with titles it
+  was right 29 times where the first stage was wrong, and wrong 30 times where
+  it was right (0.511 to 0.510). It had barely moved the development sample
+  either (0.507 to 0.512); the larger test gain (0.473 to 0.492) was most
+  likely the luck of a heavily reused test set. Its hit@5 is higher here
+  (0.714 to 0.730), but that was not a planned comparison.
+- **No tech result is confirmed**, including the hybrid's gain over BM25 that
+  was clear on the test set (p = 0.005). The set was too small for modest
+  gains: with as many disagreements as on the test set, even a five-point
+  gain would give p of about 0.01 before the correction, and every tech
+  difference here is under three points. Tech titles stay near 0.3 hit@1
+  with any retriever.
+- **What this means in practice.** BM25 with titles, which the Docker image
+  serves with no model, is within 1.3 points of the best configuration on new
+  general titles (0.498 against 0.511); the cross-encoder is not worth a GPU
+  for hit@1.
 
 ## Limitations
 
@@ -616,6 +683,8 @@ titles.
 - [x] Cross-encoder reranking, its weight tuned on the development samples
 - [x] Example-title search fused with the passages, its weight tuned on the
       development samples, served by the Docker image
+- [x] Final settings confirmed once on new titles from a later month, with a
+      plan committed beforehand and Holm's correction (`nocrag holm`)
 - [ ] Faithfulness measured on a set of questions: is each cited claim
       supported by the sentence it cites? Out of scope while the project
       runs at no cost (see [Limitations](#limitations))
