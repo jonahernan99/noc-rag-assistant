@@ -87,7 +87,7 @@ def test_benchmark_then_evaluate(data_dir, tmp_path, capsys):
     args = ["benchmark", "--jobbank", str(jobbank), "--data", str(data_dir), "--out", str(bench)]
     assert main(args) == EXIT_OK
     out = capsys.readouterr().out
-    assert "Read 4 postings with 3 distinct employer titles" in out
+    assert "Read 4 postings with 3 distinct employer titles from 1 files" in out
     assert "Wrote 3 cases" in out
 
     tech = tmp_path / "tech.csv"
@@ -121,6 +121,25 @@ def test_benchmark_then_evaluate(data_dir, tmp_path, capsys):
     args = ["evaluate", "--benchmark", str(bench), "--data", str(data_dir), "--out", str(report)]
     assert main([*args, "--languages", "en"]) == EXIT_OK
     assert json.loads(report.read_text(encoding="utf-8"))["languages"] == ["en"]
+
+
+def test_benchmark_from_chosen_months(data_dir, tmp_path, capsys):
+    from test_benchmark import write_month
+
+    jobbank = tmp_path / "jobbank"
+    jobbank.mkdir()
+    write_month(jobbank / "2026-10.csv", [["kitchen helper", "Kitchen Helper", "65201", "Ontario"]])
+    write_month(
+        jobbank / "2026-11.csv", [["data scientist", "Data Scientist II", "21211", "Ontario"]]
+    )
+    bench = tmp_path / "bench.csv"
+    args = ["benchmark", "--jobbank", str(jobbank), "--data", str(data_dir), "--out", str(bench)]
+    assert main([*args, "--months", "2026-11"]) == EXIT_OK
+    assert "Read 1 postings with 1 distinct employer titles from 1 files" in capsys.readouterr().out
+    assert [case.title for case in read_cases(bench)] == ["data scientist ii"]
+
+    assert main([*args, "--months", "2026-12"]) == EXIT_ERROR
+    assert "No file for 2026-12" in capsys.readouterr().err
 
 
 def test_benchmark_without_files_is_an_error(data_dir, tmp_path, capsys):

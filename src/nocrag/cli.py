@@ -186,6 +186,13 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--seed", type=int, default=0, help="Sampling seed")
     bench.add_argument("--tech", action="store_true", help="Only tech occupations")
     bench.add_argument(
+        "--months",
+        nargs="+",
+        default=None,
+        metavar="YYYY-MM",
+        help="Only these monthly files of --jobbank, such as 2026-11 (default: every CSV file)",
+    )
+    bench.add_argument(
         "--exclude",
         type=Path,
         nargs="+",
@@ -549,6 +556,12 @@ def _run_benchmark(args: argparse.Namespace) -> int:
     files = sorted(args.jobbank.glob("*.csv"))
     if not files:
         raise FileNotFoundError(f"No CSV files in {args.jobbank}")
+    if args.months is not None:
+        by_month = {path.stem: path for path in files}
+        missing = [month for month in args.months if month not in by_month]
+        if missing:
+            raise FileNotFoundError(f"No file for {', '.join(missing)} in {args.jobbank}")
+        files = [by_month[month] for month in sorted(set(args.months))]
     by_language = load_occupations(args.data, LANGUAGES)
     examples = [
         example
@@ -569,7 +582,10 @@ def _run_benchmark(args: argparse.Namespace) -> int:
     )
     write_cases(cases, args.out)
     titles = len({title for title, _ in counts})
-    print(f"Read {sum(counts.values()):,} postings with {titles:,} distinct employer titles")
+    print(
+        f"Read {sum(counts.values()):,} postings with {titles:,} distinct employer titles "
+        f"from {len(files)} files"
+    )
     if excluded:
         print(f"Left out {len(set(excluded)):,} titles of {len(args.exclude)} other benchmarks")
     print(f"Wrote {len(cases):,} cases to {args.out}")
