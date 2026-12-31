@@ -426,3 +426,37 @@ def test_ask_without_the_anthropic_package_explains_the_extra(data_dir, monkeypa
     monkeypatch.setitem(sys.modules, "anthropic", None)
     assert main([*ASK, "--data", str(data_dir)]) == EXIT_ERROR
     assert '"answers" extra' in capsys.readouterr().err
+
+
+def test_holm_adjusts_compare_results_together(tmp_path, capsys):
+    paths = []
+    for name, p_value, base, cand in [
+        ("a", 0.01, 0.40, 0.45),
+        ("b", 0.04, 0.30, 0.32),
+        ("c", 0.03, 0.5, 0.4),
+    ]:
+        path = tmp_path / f"{name}.json"
+        report = {
+            "benchmark": "benchmarks/x.csv",
+            "baseline_hit_at_1": base,
+            "candidate_hit_at_1": cand,
+            "only_baseline": 1,
+            "only_candidate": 2,
+            "p_value": p_value,
+        }
+        path.write_text(json.dumps(report), encoding="utf-8")
+        paths.append(str(path))
+    out = tmp_path / "holm.json"
+    assert main(["holm", *paths, "--out", str(out)]) == EXIT_OK
+    printed = capsys.readouterr().out
+    assert "1 of 3 candidates better at alpha = 0.05 over all 3 tests" in printed
+    rows = json.loads(out.read_text(encoding="utf-8"))["comparisons"]
+    assert [row["holm_p_value"] for row in rows] == pytest.approx([0.03, 0.06, 0.06])
+    # c is significant before correction but its candidate is worse, so it never counts.
+    assert [row["candidate_better"] for row in rows] == [True, False, False]
+
+    assert main(["holm", paths[0], paths[0]]) == EXIT_ERROR
+    assert "given once" in capsys.readouterr().err
+    (tmp_path / "scores.json").write_text(json.dumps({"all": {}}), encoding="utf-8")
+    assert main(["holm", str(tmp_path / "scores.json")]) == EXIT_ERROR
+    assert "not a compare result" in capsys.readouterr().err

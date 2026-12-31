@@ -3,7 +3,16 @@ import pytest
 from nocrag.benchmark import Case
 from nocrag.bm25 import BM25Index
 from nocrag.chunks import build_chunks
-from nocrag.evaluate import Scores, as_dict, bm25_retriever, compare, evaluate, mcnemar_p, score
+from nocrag.evaluate import (
+    Scores,
+    as_dict,
+    bm25_retriever,
+    compare,
+    evaluate,
+    holm,
+    mcnemar_p,
+    score,
+)
 from nocrag.noc import load_noc
 
 
@@ -80,3 +89,17 @@ def test_compare_counts_the_cases_each_retriever_gets_right():
     assert result.p_value == 1.0
     with pytest.raises(ValueError):
         compare([], baseline.get, candidate.get)
+
+
+def test_holm_multiplies_by_the_tests_left_and_keeps_the_order():
+    # Sorted: 0.01 x 4, 0.02 x 3, 0.03 x 2, 0.5 x 1; then made non-decreasing.
+    assert holm([0.03, 0.01, 0.5, 0.02]) == pytest.approx([0.06, 0.04, 0.5, 0.06])
+    assert holm([0.01, 0.011]) == pytest.approx([0.02, 0.02])
+    assert holm([0.4, 0.9]) == pytest.approx([0.8, 0.9])
+    assert holm([0.6, 0.7]) == [1.0, 1.0]
+    assert holm([]) == []
+
+
+def test_holm_rejects_values_that_are_not_p_values():
+    with pytest.raises(ValueError):
+        holm([0.5, 1.5])

@@ -1,4 +1,4 @@
-"""The ``nocrag`` commands: download, search, benchmark, evaluate, compare, tune and ask.
+"""The ``nocrag`` commands: download, search, benchmark, evaluate, compare, holm, tune and ask.
 
 ``search`` and ``evaluate`` take ``--retriever bm25|dense|hybrid``. BM25 needs
 nothing beyond the standard library; dense and hybrid load an embedding model
@@ -10,7 +10,8 @@ how much its order counts. ``--titles`` adds a search over the NOC's example job
 titles, one entry each, to the fusion; ``tune --titles`` chooses its weight.
 ``ask`` sends the retrieved passages to Claude (the ``answers`` extra) and
 prints an answer with citations; ``--dry-run`` prints the request without
-calling the API.
+calling the API. ``holm`` corrects the p-values of several ``compare`` results
+for being tested together.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from nocrag import answer, noc
 from nocrag.benchmark import TECH_CODES, build_cases, read_cases, read_jobbank, write_cases
 from nocrag.bm25 import BM25Index, OccupationHit
 from nocrag.chunks import Chunk, build_chunks
-from nocrag.evaluate import as_dict, codes, compare, evaluate
+from nocrag.evaluate import as_dict, codes, compare, evaluate, holm
 from nocrag.questions import compare_contexts, context_recall, read_questions
 from nocrag.rerank import (
     DEFAULT_DEPTH,
@@ -244,6 +245,17 @@ def build_parser() -> argparse.ArgumentParser:
     _add_languages(pair, "NOC languages to index")
     _add_retriever(pair, choose=False)
     _add_rerank_settings(pair)
+
+    family = commands.add_parser(
+        "holm", help="Correct the p-values of several compare results tested together (Holm)"
+    )
+    family.add_argument(
+        "comparisons", type=Path, nargs="+", metavar="COMPARISON", help="compare --out JSON files"
+    )
+    family.add_argument(
+        "--alpha", type=_weight, default=0.05, help="Level for every test together (default: 0.05)"
+    )
+    family.add_argument("--out", type=Path, help="Write the adjusted p-values as JSON")
 
     tune = commands.add_parser(
         "tune", help="Choose the hybrid's BM25 weight on a development benchmark"
@@ -705,6 +717,51 @@ def _run_compare(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _run_holm(args: argparse.Namespace) -> int:
+    if len(set(args.comparisons)) != len(args.comparisons):
+        raise ValueError("Each comparison file may be given once")
+    reports = [json.loads(path.read_text(encoding="utf-8")) for path in args.comparisons]
+    for path, report in zip(args.comparisons, reports, strict=True):
+        if "p_value" not in report:
+            raise ValueError(f"{path} is not a compare result (no p_value)")
+    adjusted = holm([report["p_value"] for report in reports])
+    rows = []
+    for path, report, p_holm in zip(args.comparisons, reports, adjusted, strict=True):
+        gain = report["candidate_hit_at_1"] - report["baseline_hit_at_1"]
+        rows.append(
+            {
+                "comparison": path.as_posix(),
+                "benchmark": report["benchmark"],
+                "baseline_hit_at_1": report["baseline_hit_at_1"],
+                "candidate_hit_at_1": report["candidate_hit_at_1"],
+                "only_baseline": report["only_baseline"],
+                "only_candidate": report["only_candidate"],
+                "p_value": report["p_value"],
+                "holm_p_value": p_holm,
+                "candidate_better": gain > 0 and p_holm < args.alpha,
+            }
+        )
+    width = max(len(path.stem) for path in args.comparisons)
+    print(f"{'comparison':<{width}} {'hit@1':>13} {'p':>8} {'Holm p':>8}")
+    for path, row in zip(args.comparisons, rows, strict=True):
+        hits = f"{row['baseline_hit_at_1']:.3f} -> {row['candidate_hit_at_1']:.3f}"
+        mark = "  candidate better" if row["candidate_better"] else ""
+        print(
+            f"{path.stem:<{width}} {hits:>13} {row['p_value']:>8.3g} "
+            f"{row['holm_p_value']:>8.3g}{mark}"
+        )
+    better = sum(row["candidate_better"] for row in rows)
+    print(
+        f"{better} of {len(rows)} candidates better at alpha = {args.alpha} "
+        f"over all {len(rows)} tests"
+    )
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        report = {"method": "holm", "alpha": args.alpha, "comparisons": rows}
+        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return EXIT_OK
+
+
 def _label(settings: argparse.Namespace, retriever: str) -> str:
     """A retriever's name with the settings that tell two configurations apart."""
     if retriever == "bm25":
@@ -1005,6 +1062,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "benchmark": _run_benchmark,
         "evaluate": _run_evaluate,
         "compare": _run_compare,
+        "holm": _run_holm,
         "tune": _run_tune,
         "ask": _run_ask,
         "context": _run_context,

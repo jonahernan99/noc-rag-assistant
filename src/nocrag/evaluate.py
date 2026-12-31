@@ -18,7 +18,8 @@ French or English (``benchmark.looks_french``), since Job Bank mixes both.
 ``compare`` tests whether two retrievers differ in hit@1 on the same cases with
 an exact McNemar test, which looks only at the cases where exactly one of them
 is right; comparing two separate proportions would ignore that the cases are
-shared.
+shared. ``holm`` adjusts the p-values of several such tests run together, so
+that the chance of any false positive among them stays at the chosen level.
 """
 
 from __future__ import annotations
@@ -110,6 +111,25 @@ def mcnemar_p(only_first: int, only_second: int) -> float:
         return 1.0
     tail = sum(math.comb(n, i) for i in range(min(only_first, only_second) + 1))
     return min(1.0, 2 * tail / 2**n)
+
+
+def holm(p_values: Sequence[float]) -> list[float]:
+    """Holm's step-down adjusted p-values, in the order given.
+
+    The smallest of m p-values is multiplied by m, the next by m - 1 and so on;
+    each adjusted value is at least the one before it in that order, and at most
+    1. Rejecting every test whose adjusted p is below alpha keeps the chance of
+    any false rejection at alpha, without assuming the tests are independent.
+    """
+    if any(not 0 <= p <= 1 for p in p_values):
+        raise ValueError("p-values must be between 0 and 1")
+    m = len(p_values)
+    adjusted = [0.0] * m
+    running = 0.0
+    for rank, index in enumerate(sorted(range(m), key=lambda i: p_values[i])):
+        running = max(running, min(1.0, (m - rank) * p_values[index]))
+        adjusted[index] = running
+    return adjusted
 
 
 def compare(cases: Sequence[Case], baseline: Retriever, candidate: Retriever) -> Comparison:
