@@ -1,3 +1,3 @@
 """Question answering over Canada's National Occupational Classification (NOC) 2021."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"

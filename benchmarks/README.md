@@ -70,6 +70,9 @@ A result is confirmed if it moves the same way and its adjusted p is below
 two points is less likely to be detected; a gain not confirmed is reported as
 such, not as a loss.
 
+Results: [Confirming on new titles](../README.md#confirming-on-new-titles) in
+the main README.
+
 ## Columns
 
 | Column | Meaning |

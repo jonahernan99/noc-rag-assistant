@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0 (2026-12-31)
+
+- `benchmark --months` builds a benchmark from chosen monthly files only.
+- `nocrag holm` applies Holm's correction to several `compare` results tested
+  together (`evaluate.holm`).
+- Two confirmation benchmarks from November 2026 (1,000 general and 300 tech
+  employer titles), sharing no title with the test or development sets; a
+  test checks that every committed benchmark file is disjoint and labelled.
+- Result: the final settings were scored once on them, following a plan
+  committed beforehand. Confirmed on general titles: the tuned hybrid over
+  BM25 (0.440 to 0.476) and BM25 with example titles over BM25 (0.440 to
+  0.498). Not confirmed: titles on top of the hybrid (0.476 to 0.511, Holm
+  p = 0.06), the bge reranker (0.511 to 0.510) and every tech comparison.
+
 ## 0.6.0 (2026-12-26)
 
 - `tune --rerank --first-stage-titles` chooses the reranker's weight over a
