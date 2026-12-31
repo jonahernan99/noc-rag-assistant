@@ -24,6 +24,52 @@ nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_titles_dev.c
 nocrag benchmark --jobbank path/to/jobbank --out benchmarks/jobbank_tech_titles_dev.csv --sample 300 --seed 1 --tech   --exclude benchmarks/jobbank_titles.csv benchmarks/jobbank_tech_titles.csv
 ```
 
+## Confirmation sets (November 2026)
+
+By December 2026 the general test set had been scored in 11 comparisons, and
+every setting was chosen after looking at earlier test results. Two more
+files, drawn from a month none of the other files used, check the final
+settings once:
+
+| File | Cases | Sampled from |
+| --- | ---: | --- |
+| `jobbank_titles_2026_11.csv` | 1,000 | employer titles of November 2026 (seed 2) |
+| `jobbank_tech_titles_2026_11.csv` | 300 | tech titles of November 2026 (seed 2) |
+
+```bash
+nocrag benchmark --jobbank path/to/jobbank --months 2026-11 --out benchmarks/jobbank_titles_2026_11.csv \
+  --sample 1000 --seed 2 --exclude benchmarks/jobbank_titles.csv benchmarks/jobbank_tech_titles.csv \
+  benchmarks/jobbank_titles_dev.csv benchmarks/jobbank_tech_titles_dev.csv
+nocrag benchmark --jobbank path/to/jobbank --months 2026-11 --out benchmarks/jobbank_tech_titles_2026_11.csv \
+  --sample 300 --seed 2 --tech --exclude benchmarks/jobbank_titles.csv benchmarks/jobbank_tech_titles.csv \
+  benchmarks/jobbank_titles_dev.csv benchmarks/jobbank_tech_titles_dev.csv
+```
+
+November 2026 has 27,708 postings with 9,345 distinct employer titles; 3,787
+of the titles in the four earlier files were left out. Of the cases kept, 571
+general and 210 tech titles were not posted at all from November 2025 to
+October 2026; the others were posted then but not sampled. The general file
+has 23 NOC example titles and 26% French-looking titles (30% in the test set);
+the tech file has 3 example titles. The two new files share 34 titles, as the
+two test sets share 7.
+
+**Plan, written before either file was scored.** Each setting is the one
+already chosen on the development sets; nothing is tuned on these files. Eight
+paired comparisons of hit@1 (exact McNemar), each run once on each file, with
+Holm's correction over all eight:
+
+| Comparison | Settings (general / tech) | On the test sets |
+| --- | --- | --- |
+| Tuned hybrid vs. BM25 | e5-base, `--bm25-weight` 0.9 / 0.5 | 0.419 to 0.443 / 0.252 to 0.296 |
+| Hybrid + titles vs. tuned hybrid | `--titles-weight` 1.0 / 0.5 | 0.443 to 0.473 / 0.296 to 0.302 |
+| + bge reranker vs. hybrid + titles | bge-reranker-v2-m3, `--rerank-weight` 0.4 / 0.5 | 0.473 to 0.492 / 0.302 to 0.306 |
+| BM25 + titles vs. BM25 | `--titles-weight` 0.5 / 0.6 | 0.419 to 0.460 / 0.252 to 0.292 |
+
+A result is confirmed if it moves the same way and its adjusted p is below
+0.05. The general file is half the size of the general test set, so a gain of
+two points is less likely to be detected; a gain not confirmed is reported as
+such, not as a loss.
+
 ## Columns
 
 | Column | Meaning |
