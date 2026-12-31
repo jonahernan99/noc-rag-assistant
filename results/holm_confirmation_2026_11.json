@@ -1,0 +1,94 @@
+{
+  "method": "holm",
+  "alpha": 0.05,
+  "comparisons": [
+    {
+      "comparison": "results/compare_bm25_hybrid_w09_e5base_jobbank_titles_2026_11.json",
+      "benchmark": "benchmarks/jobbank_titles_2026_11.csv",
+      "baseline_hit_at_1": 0.44,
+      "candidate_hit_at_1": 0.476,
+      "only_baseline": 7,
+      "only_candidate": 43,
+      "p_value": 2.098677427397888e-07,
+      "holm_p_value": 1.4690741991785217e-06,
+      "candidate_better": true
+    },
+    {
+      "comparison": "results/compare_hybrid_w09_e5base_titles_w10_jobbank_titles_2026_11.json",
+      "benchmark": "benchmarks/jobbank_titles_2026_11.csv",
+      "baseline_hit_at_1": 0.476,
+      "candidate_hit_at_1": 0.511,
+      "only_baseline": 70,
+      "only_candidate": 105,
+      "p_value": 0.009963042948026038,
+      "holm_p_value": 0.05977825768815623,
+      "candidate_better": false
+    },
+    {
+      "comparison": "results/compare_hybrid_w09_e5base_titles_w10_rerank_bgem3_match_w04_jobbank_titles_2026_11.json",
+      "benchmark": "benchmarks/jobbank_titles_2026_11.csv",
+      "baseline_hit_at_1": 0.511,
+      "candidate_hit_at_1": 0.51,
+      "only_baseline": 30,
+      "only_candidate": 29,
+      "p_value": 1.0,
+      "holm_p_value": 1.0,
+      "candidate_better": false
+    },
+    {
+      "comparison": "results/compare_bm25_titles_w05_jobbank_titles_2026_11.json",
+      "benchmark": "benchmarks/jobbank_titles_2026_11.csv",
+      "baseline_hit_at_1": 0.44,
+      "candidate_hit_at_1": 0.498,
+      "only_baseline": 30,
+      "only_candidate": 88,
+      "p_value": 8.553538707156113e-08,
+      "holm_p_value": 6.842830965724891e-07,
+      "candidate_better": true
+    },
+    {
+      "comparison": "results/compare_bm25_hybrid_w05_e5base_jobbank_tech_titles_2026_11.json",
+      "benchmark": "benchmarks/jobbank_tech_titles_2026_11.csv",
+      "baseline_hit_at_1": 0.2866666666666667,
+      "candidate_hit_at_1": 0.30333333333333334,
+      "only_baseline": 9,
+      "only_candidate": 14,
+      "p_value": 0.4048728942871094,
+      "holm_p_value": 1.0,
+      "candidate_better": false
+    },
+    {
+      "comparison": "results/compare_hybrid_w05_e5base_titles_w05_jobbank_tech_titles_2026_11.json",
+      "benchmark": "benchmarks/jobbank_tech_titles_2026_11.csv",
+      "baseline_hit_at_1": 0.30333333333333334,
+      "candidate_hit_at_1": 0.31,
+      "only_baseline": 8,
+      "only_candidate": 10,
+      "p_value": 0.8145294189453125,
+      "holm_p_value": 1.0,
+      "candidate_better": false
+    },
+    {
+      "comparison": "results/compare_hybrid_w05_e5base_titles_w05_rerank_bgem3_match_w05_jobbank_tech_titles_2026_11.json",
+      "benchmark": "benchmarks/jobbank_tech_titles_2026_11.csv",
+      "baseline_hit_at_1": 0.31,
+      "candidate_hit_at_1": 0.31666666666666665,
+      "only_baseline": 10,
+      "only_candidate": 12,
+      "p_value": 0.8318119049072266,
+      "holm_p_value": 1.0,
+      "candidate_better": false
+    },
+    {
+      "comparison": "results/compare_bm25_titles_w06_jobbank_tech_titles_2026_11.json",
+      "benchmark": "benchmarks/jobbank_tech_titles_2026_11.csv",
+      "baseline_hit_at_1": 0.2866666666666667,
+      "candidate_hit_at_1": 0.29333333333333333,
+      "only_baseline": 14,
+      "only_candidate": 16,
+      "p_value": 0.855535551905632,
+      "holm_p_value": 1.0,
+      "candidate_better": false
+    }
+  ]
+}

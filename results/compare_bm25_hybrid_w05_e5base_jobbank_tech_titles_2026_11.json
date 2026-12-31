@@ -1,0 +1,17 @@
+{
+  "benchmark": "benchmarks/jobbank_tech_titles_2026_11.csv",
+  "baseline": "bm25",
+  "candidate": "hybrid",
+  "model": "intfloat/multilingual-e5-base",
+  "bm25_weight": 0.5,
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "cases": 300,
+  "baseline_hit_at_1": 0.2866666666666667,
+  "candidate_hit_at_1": 0.30333333333333334,
+  "only_baseline": 9,
+  "only_candidate": 14,
+  "p_value": 0.4048728942871094
+}

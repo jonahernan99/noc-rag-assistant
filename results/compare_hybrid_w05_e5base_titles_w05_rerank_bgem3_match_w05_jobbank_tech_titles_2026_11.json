@@ -1,0 +1,25 @@
+{
+  "benchmark": "benchmarks/jobbank_tech_titles_2026_11.csv",
+  "baseline": "hybrid",
+  "candidate": "hybrid",
+  "model": "intfloat/multilingual-e5-base",
+  "bm25_weight": 0.5,
+  "baseline_titles_weight": 0.5,
+  "candidate_titles_weight": 0.5,
+  "candidate_rerank": {
+    "reranker": "BAAI/bge-reranker-v2-m3",
+    "rerank_depth": 20,
+    "rerank_weight": 0.5,
+    "rerank_languages": "match"
+  },
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "cases": 300,
+  "baseline_hit_at_1": 0.31,
+  "candidate_hit_at_1": 0.31666666666666665,
+  "only_baseline": 10,
+  "only_candidate": 12,
+  "p_value": 0.8318119049072266
+}
